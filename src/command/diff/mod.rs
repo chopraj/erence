@@ -27,6 +27,8 @@ use crate::commit_reference::CommitReference;
 use crate::vcs::VcsBackend;
 
 pub struct DiffOptions {
+    pub staged: bool,
+    pub unstaged: bool,
     pub reference: Option<CommitReference>,
     pub pr: Option<String>,
     pub detect_pr: bool,
@@ -343,6 +345,13 @@ pub fn run_diff_ui(mut options: DiffOptions, backend: &dyn VcsBackend) -> io::Re
     if let Err(e) = keymap::init() {
         eprintln!("\x1b[91merror:\x1b[0m {}", e);
         process::exit(1);
+    }
+
+    if (options.staged || options.unstaged) && backend.name() != "git" {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "--staged/--cached and --unstaged require Git; this backend has no staging area",
+        ));
     }
 
     // Resolve --detect-pr into options.pr
