@@ -6,6 +6,8 @@ A fast terminal diff viewer and code review TUI, written in Rust.
 
 Review changes in Git or Jujutsu, compare branches, and annotate lines, hunks, or whole files. In a GitHub pull request, you can sync viewed files with GitHub.
 
+In [Rex](#reviewing-in-rex), press `Ctrl+B` then `d` to pop up the diff. Press the shortcut again to hide it.
+
 ## Installation
 
 With Rust and Cargo installed, run the following from the repository root.
@@ -85,6 +87,20 @@ Progress is separate for each worktree, branch, comparison and file filter. A PR
 If a file changes, its viewed marks reset. Comments whose original lines changed are marked outdated in `I` and exported without a code snippet. Hiding files with `H` keeps their comments.
 
 Erence saves after a second of inactivity and on normal exit. It stores local JSON files under `$XDG_STATE_HOME/erence/reviews/v1/` (default `~/.local/state/erence/reviews/v1/`). They contain comment text, paths, positions and content hashes. No file bodies are saved. To clear all local reviews, close erence and remove that directory.
+
+### Reviewing in Rex
+
+Install erence on the machine running the Rex server. The example configuration expects `~/.local/bin/erence`. From this repository you can install there with `cargo install --locked --path . --root "$HOME/.local"`. If you use a different install location, set `erence_bin` to the absolute executable path.
+
+Add [contrib/rex.lua](contrib/rex.lua) once to `~/.config/rex/init.lua`, then run `rex config check` and `rex config reload`. The two actions use a `Ctrl+B` prefix. You can change the two `rex.bind` lines to suit your setup.
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl+B` then `d` | Open a floating, watched review of the focused terminal's worktree. Repeat inside the viewer to hide it. |
+| `Ctrl+B` then `Shift+D` | Open a side-by-side split, dock a floating review or float the focused split. |
+| `q` | Quit the viewer. |
+
+Each worktree gets its own viewer within a Rex window. Hiding it keeps the process alive.
 
 ### Compare picker
 
