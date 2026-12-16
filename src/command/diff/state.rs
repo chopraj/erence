@@ -921,8 +921,7 @@ impl AppState {
         self.annotations.retain(|a| a.id != id);
     }
 
-    /// Formats all comments as a prompt for a coding agent: each comment with
-    /// its file, its lines and the code it points to, in file and line order.
+    /// Formats comments and their code snippets as Markdown, sorted by file and line.
     pub fn format_annotations_for_export(&self, comparison: &str) -> String {
         let start_line = |ann: &Annotation| match ann.target {
             AnnotationTarget::File => 0,

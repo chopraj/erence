@@ -14,10 +14,7 @@ use crossterm::{
 };
 use ratatui::prelude::*;
 
-/// Writer that drives the TUI. Falls back to /dev/tty when stdout is
-/// captured (e.g. when an agent shim does `output=$(lumen diff)`),
-/// so the alternate-screen escapes don't pollute the captured stdout
-/// and we can reserve stdout for the annotation payload (`s` keybind).
+/// Keep terminal escape sequences out of redirected stdout by using /dev/tty.
 fn open_tui_writer() -> io::Result<Box<dyn Write + Send>> {
     if io::stdout().is_terminal() {
         return Ok(Box::new(io::stdout()));
@@ -337,7 +334,7 @@ fn comparison_label(
     format!("{} · {}", get_current_branch(backend), local_changes)
 }
 
-/// Copies all comments to the clipboard, as a prompt for a coding agent.
+/// Copies all review comments to the clipboard as Markdown.
 fn copy_annotations(state: &mut AppState, comparison: &str) {
     let count = state.annotations.len();
     if count == 0 {

@@ -10,7 +10,7 @@ mod jj;
 #[cfg(test)]
 pub mod test_utils;
 
-pub use backend::{BranchInfo, CommitInfo, StackedCommitInfo, VcsBackend, VcsError};
+pub use backend::{BranchInfo, StackedCommitInfo, VcsBackend, VcsError};
 pub use detection::{detect_vcs_type, VcsType};
 pub use git::GitBackend;
 #[cfg(feature = "jj")]
@@ -81,8 +81,8 @@ mod tests {
     fn test_get_backend_in_git_repo() {
         let repo = RepoGuard::new();
         let backend = get_backend(&repo.dir, None).expect("should get backend");
-        let commit = backend.get_commit("HEAD").expect("should get commit");
-        assert!(!commit.commit_id.is_empty());
+        let id = backend.resolve_ref("HEAD").expect("should resolve commit");
+        assert!(!id.is_empty());
     }
 
     #[test]
@@ -101,8 +101,8 @@ mod tests {
         };
 
         let backend = get_backend(&repo.dir, None).expect("should get backend");
-        let commit = backend.get_commit("@").expect("should get commit");
-        assert!(!commit.commit_id.is_empty());
+        let id = backend.resolve_ref("@").expect("should resolve commit");
+        assert!(!id.is_empty());
     }
 
     #[test]
@@ -121,8 +121,8 @@ mod tests {
         let backend =
             get_backend(&repo.dir, Some(VcsBackendType::Git)).expect("should get backend");
         // Git backend uses HEAD, not @
-        let commit = backend.get_commit("HEAD").expect("should get commit");
-        assert!(!commit.commit_id.is_empty());
+        let id = backend.resolve_ref("HEAD").expect("should resolve commit");
+        assert!(!id.is_empty());
     }
 
     #[test]
