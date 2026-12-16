@@ -1,4 +1,4 @@
-//! Narrow terminal controls. Rex delivers taps as terminal mouse events.
+//! Narrow terminal controls for clients that deliver taps as mouse events.
 //! Rendering and hit testing share the same rectangles, including after rotation.
 use std::collections::{HashMap, HashSet};
 
@@ -9,6 +9,8 @@ use ratatui::{
 };
 
 use super::diff_algo::count_added_removed;
+use super::keymap::Action;
+use super::render::footer::FooterData;
 use super::render::modal::fuzzy_match;
 use super::state::AppState;
 use super::theme;
@@ -45,6 +47,136 @@ fn shorten(s: &str, width: usize) -> String {
         tail.insert(0, ch);
     }
     format!("…{tail}")
+}
+
+pub fn footer_height(height: u16) -> u16 {
+    match height {
+        0..=6 => 1,
+        7..=15 => 2,
+        16..=29 => 3,
+        _ => 4,
+    }
+}
+
+fn nav_cells(area: Rect) -> [Rect; 4] {
+    let extra = u16::from(area.height > 1);
+    cells(Rect::new(
+        area.x,
+        area.y + extra,
+        area.width,
+        area.height.saturating_sub(extra),
+    ))
+}
+
+pub fn navigation_action(area: Rect, pos: Position) -> Option<Action> {
+    let height = footer_height(area.height).min(area.height);
+    let footer = Rect::new(area.x, area.bottom() - height, area.width, height);
+    if !footer.contains(pos) {
+        return None;
+    }
+    let actions = [
+        Action::PrevFile,
+        Action::FocusSidebar,
+        Action::NextFile,
+        Action::ToggleViewed,
+    ];
+    let hit = nav_cells(footer).iter().position(|r| r.contains(pos));
+    Some(hit.map_or(Action::FocusSidebar, |i| actions[i]))
+}
+
+pub fn file_order(items: &[SidebarItem]) -> impl Iterator<Item = usize> + '_ {
+    items.iter().filter_map(|item| match item {
+        SidebarItem::File { file_index, .. } => Some(*file_index),
+        _ => None,
+    })
+}
+
+pub fn render_navigation(
+    frame: &mut Frame,
+    area: Rect,
+    data: &FooterData,
+    position: usize,
+    count: usize,
+) {
+    let ui = &theme::get().ui;
+    let base = Style::default().bg(ui.bg).fg(ui.text_primary);
+    let viewed = data.viewed_files.contains(&data.current_file);
+    if area.height > 1 {
+        let name = data.filename.rsplit('/').next().unwrap_or(data.filename);
+        let marker = if data.commit_ref.starts_with("Since checkpoint") {
+            "Δ "
+        } else {
+            ""
+        };
+        let index = format!(" {}/{} ", position + 1, count);
+        let stats = format!(" +{} -{}", data.line_stats_added, data.line_stats_removed);
+        let room = (area.width as usize).saturating_sub(index.len() + marker.len() + 1);
+        let mut spans = vec![Span::styled(format!(" {marker}"), base.fg(ui.highlight))];
+        if let Some(msg) = data.notice {
+            spans.push(Span::styled(shorten(msg, room), base.fg(ui.highlight)));
+        } else if data.search_state.has_query() {
+            let label = format!(
+                "[{}] /{}",
+                data.search_state.match_count(),
+                data.search_state.query
+            );
+            spans.push(Span::styled(shorten(&label, room), base));
+        } else {
+            let show_stats = room >= stats.len() + 12;
+            let available = if show_stats { room - stats.len() } else { room };
+            spans.push(Span::styled(shorten(name, available), base.bold()));
+            if show_stats {
+                spans.push(Span::styled(
+                    format!(" +{}", data.line_stats_added),
+                    base.fg(ui.stats_added),
+                ));
+                spans.push(Span::styled(
+                    format!(" -{}", data.line_stats_removed),
+                    base.fg(ui.stats_removed),
+                ));
+            }
+        }
+        let strip = Rect::new(area.x, area.y, area.width, 1);
+        frame.render_widget(Paragraph::new(Line::from(spans)), strip);
+        frame.render_widget(
+            Paragraph::new(index.as_str())
+                .right_aligned()
+                .style(base.fg(ui.text_secondary)),
+            Rect::new(
+                strip.right().saturating_sub(index.len() as u16),
+                strip.y,
+                strip.width.min(index.len() as u16),
+                1,
+            ),
+        );
+    }
+
+    let normal = base.bg(ui.footer_branch_bg).fg(ui.footer_branch_fg);
+    let muted = normal.fg(ui.text_muted);
+    let compact = area.width < 32;
+    let labels = if compact {
+        ["‹", "Files", "›", if viewed { "Undo" } else { "✓" }]
+    } else {
+        [
+            "‹ Prev",
+            "Files",
+            "Next ›",
+            if viewed { "Undo ✓" } else { "✓ Done" },
+        ]
+    };
+    let styles = [
+        if position == 0 { muted } else { normal },
+        base.bg(ui.selection_bg).fg(ui.selection_fg).bold(),
+        if position + 1 >= count { muted } else { normal },
+        if viewed {
+            normal.fg(ui.viewed)
+        } else {
+            base.bg(ui.status_added).fg(ui.bg).bold()
+        },
+    ];
+    for (i, rect) in nav_cells(area).into_iter().enumerate() {
+        button(frame, rect, labels[i], styles[i]);
+    }
 }
 
 struct FileLayout {
@@ -425,6 +557,32 @@ mod tests {
     use super::*;
     use crate::command::diff::types::{FileDiff, FileStatus};
     use crossterm::event::{KeyEvent, MouseEvent};
+
+    #[test]
+    fn toolbar_targets_follow_terminal_resize() {
+        for width in [25, 54, 63, 130] {
+            let area = Rect::new(0, 0, width, 43);
+            for (i, action) in [
+                Action::PrevFile,
+                Action::FocusSidebar,
+                Action::NextFile,
+                Action::ToggleViewed,
+            ]
+            .iter()
+            .enumerate()
+            {
+                for y in 40..43 {
+                    let x = (2 * i as u16 + 1) * width / 8;
+                    assert_eq!(navigation_action(area, Position::new(x, y)), Some(*action));
+                }
+            }
+            assert_eq!(
+                navigation_action(area, Position::new(2, 39)),
+                Some(Action::FocusSidebar)
+            );
+            assert_eq!(navigation_action(area, Position::new(2, 38)), None);
+        }
+    }
 
     fn state() -> AppState {
         let files = [

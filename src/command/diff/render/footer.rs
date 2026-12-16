@@ -8,6 +8,7 @@ use crate::command::diff::theme;
 use crate::command::diff::PrInfo;
 
 pub struct FooterData<'a> {
+    pub mobile_position: Option<(usize, usize)>,
     pub filename: &'a str,
     pub commit_ref: &'a str,
     pub pr_info: Option<&'a PrInfo>,
@@ -105,6 +106,12 @@ pub fn render_footer(frame: &mut Frame, footer_area: Rect, data: FooterData) {
     let t = theme::get();
     let bg = t.ui.bg;
 
+    if let Some((position, count)) = data.mobile_position {
+        if !data.search_state.is_active() {
+            super::super::mobile::render_navigation(frame, footer_area, &data, position, count);
+            return;
+        }
+    }
     if data.search_state.is_active() {
         let prefix = match data.search_state.mode {
             SearchMode::InputForward => "/",

@@ -41,7 +41,7 @@ use super::git::{
 };
 use super::highlight;
 use super::keymap::{self, Action, Key};
-use super::mobile::{Choice, Explorer};
+use super::mobile::{self, Choice, Explorer};
 use super::render::{
     render_diff, render_empty_state, truncate_path, FilePickerItem, Modal, ModalContent,
     ModalFileStatus, ModalResult,
@@ -798,7 +798,26 @@ fn run_app_internal(
                     continue;
                 }
             }
-            let visible_height = terminal.size()?.height.saturating_sub(2) as usize;
+            let footer_height = if state.settings.mobile {
+                mobile::footer_height(size.height)
+            } else {
+                1
+            };
+            let visible_height = size.height.saturating_sub(footer_height + 1) as usize;
+            let tapped = match current_event {
+                Event::Mouse(mouse)
+                    if state.settings.mobile && !state.file_diffs.is_empty()
+                        && active_modal.is_none() && annotation_editor.is_none()
+                        && !state.search_state.is_active()
+                        && mouse.kind == MouseEventKind::Down(crossterm::event::MouseButton::Left) =>
+                {
+                    mobile::navigation_action(
+                        Rect::new(0, 0, size.width, size.height),
+                        Position::new(mouse.column, mouse.row),
+                    )
+                }
+                _ => None,
+            };
             let bottom_padding = 5;
             let max_scroll = if !state.file_diffs.is_empty() {
                 let total_lines = state.total_lines();
@@ -1132,9 +1151,8 @@ fn run_app_internal(
                         modal.handle_mouse(mouse, term_size.width, term_size.height);
                     }
                 }
-                Event::Mouse(mouse) if active_modal.is_none() => {
+                Event::Mouse(mouse) if active_modal.is_none() && tapped.is_none() => {
                     let term_size = terminal.size()?;
-                    let footer_height = 1u16;
                     let header_height = if state.stacked_mode { 1u16 } else { 0u16 };
                     let sidebar_width = if state.show_sidebar {
                         sidebar_width(term_size.width)
@@ -1508,21 +1526,28 @@ fn run_app_internal(
                         _ => {}
                     }
                 }
-                Event::Key(key) if key.kind == KeyEventKind::Press && active_modal.is_none() => {
+                input if tapped.is_some() || (matches!(input, Event::Key(key) if key.kind == KeyEventKind::Press)
+                    && active_modal.is_none()) =>
+                {
                     state.show_selection_tooltip = false;
-                    let action = keymap
-                        .feed(&mut pending_keys, Key::from_event(&key))
-                        .into_iter()
-                        .find(|action| match action {
-                            Action::Cancel => {
-                                state.selection.is_active() || state.search_state.has_query()
-                            }
-                            Action::NextMatch | Action::PrevMatch => {
-                                state.search_state.has_query()
-                                    && state.focused_panel == FocusedPanel::DiffView
-                            }
-                            _ => true,
-                        });
+                    let action = if let Event::Key(key) = input {
+                        keymap
+                            .feed(&mut pending_keys, Key::from_event(&key))
+                            .into_iter()
+                            .find(|action| match action {
+                                Action::Cancel => {
+                                    state.selection.is_active() || state.search_state.has_query()
+                                }
+                                Action::NextMatch | Action::PrevMatch => {
+                                    state.search_state.has_query()
+                                        && state.focused_panel == FocusedPanel::DiffView
+                                }
+                                _ => true,
+                            })
+                    } else {
+                        pending_keys.clear();
+                        tapped
+                    };
                     // In a checkpoint, mark the file's changes as a unit.
                     let action = match action {
                         Some(Action::ToggleHunkViewed) if checkpoint.active() => {
@@ -1570,6 +1595,18 @@ fn run_app_internal(
                             state.sidebar_override = Some(state.show_sidebar);
                             if !state.show_sidebar {
                                 state.focused_panel = FocusedPanel::DiffView;
+                            }
+                        }
+                        Some(action @ (Action::NextFile | Action::PrevFile)) if state.settings.mobile => {
+                            let files: Vec<_> = mobile::file_order(&state.sidebar_items).collect();
+                            if let Some(index) = files.iter().position(|&id| id == state.current_file) {
+                                let step = if action == Action::NextFile { 1 } else { -1 };
+                                if let Some(&target) = files.get(index.saturating_add_signed(step)) {
+                                    if target != state.current_file {
+                                        state.reveal_file(target);
+                                        state.select_file(target);
+                                    }
+                                }
                             }
                         }
                         Some(Action::NextFile) => {

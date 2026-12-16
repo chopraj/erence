@@ -1,5 +1,5 @@
 mod diff_view;
-mod footer;
+pub(super) mod footer;
 pub mod modal;
 mod sidebar;
 

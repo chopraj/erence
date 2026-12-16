@@ -1307,6 +1307,16 @@ pub fn render_diff(
     let bg = t.ui.bg;
     let h_scroll = if settings.wrap { 0 } else { h_scroll };
 
+    let mobile_position = settings.mobile.then(|| {
+        let i = super::super::mobile::file_order(sidebar_items)
+            .position(|index| index == current_file).unwrap_or(0);
+        (i, _file_diffs.len())
+    });
+    let footer_height = if settings.mobile {
+        super::super::mobile::footer_height(area.height)
+    } else {
+        1
+    };
     // Layout: header (if stacked) + main content + footer
     let (content_area, footer_area) = if stacked_mode {
         let chunks = Layout::default()
@@ -1314,7 +1324,7 @@ pub fn render_diff(
             .constraints([
                 Constraint::Length(1), // Header
                 Constraint::Min(0),    // Main content
-                Constraint::Length(1), // Footer
+                Constraint::Length(footer_height), // Footer
             ])
             .split(area);
 
@@ -1332,7 +1342,7 @@ pub fn render_diff(
     } else {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
-            .constraints([Constraint::Min(0), Constraint::Length(1)])
+            .constraints([Constraint::Min(0), Constraint::Length(footer_height)])
             .split(area);
         (chunks[0], chunks[1])
     };
@@ -1393,6 +1403,7 @@ pub fn render_diff(
             frame,
             footer_area,
             FooterData {
+                mobile_position,
                 filename: &diff.filename,
                 commit_ref,
                 pr_info,
@@ -2324,6 +2335,7 @@ pub fn render_diff(
         frame,
         footer_area,
         FooterData {
+            mobile_position,
             filename: &diff.filename,
             commit_ref,
             pr_info,
