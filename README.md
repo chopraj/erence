@@ -2,7 +2,7 @@
 
 A fast terminal diff viewer and code review TUI, written in Rust.
 
-> **erence** is a fork of [lumen](https://github.com/jnsahaj/lumen). It installs as `erence` (for example `erence diff`), so it can sit next to an upstream `lumen` install. It adds [custom keybindings](#custom-keybindings), a [compare picker](#compare-picker), `--staged`/`--unstaged` views, a [branch + uncommitted](#compare-picker) view (`main...-`), and [hidden noise files](#hide-noise-files).
+> **erence** is a fork of [lumen](https://github.com/jnsahaj/lumen). It installs as `erence` (for example `erence diff`), so it can sit next to an upstream `lumen` install. It adds [adaptive layouts](#adaptive-layout), [custom keybindings](#custom-keybindings), a [compare picker](#compare-picker), `--staged`/`--unstaged` views, a [branch + uncommitted](#compare-picker) view (`main...-`), and [hidden noise files](#hide-noise-files).
 
 Review changes in Git or Jujutsu, compare branches, and annotate lines, hunks, or whole files. In a GitHub pull request, you can sync viewed files with GitHub.
 
@@ -69,6 +69,14 @@ erence diff --wrap
 
 `--staged` and `--unstaged` are mutually exclusive and cannot be combined with
 commit references, PR modes, or `--stacked`. Both support `--file` and `--watch`.
+
+### Adaptive layout
+
+Run `erence diff` in a terminal pane. With at least 100 columns available for the diff, erence shows old and new code side by side. In a narrower pane it shows a unified diff, with removed lines marked `-` and additions marked `+`. Resize or zoom the pane to switch layouts while keeping your place.
+
+- Below 64 terminal columns the file sidebar hides automatically. Press `Tab` to set its visibility yourself.
+- Press `[` or `]` to see just the old or new version. Press `=` to return to the adaptive layout.
+- Added and deleted files use the full diff area at any width.
 
 ### Compare picker
 

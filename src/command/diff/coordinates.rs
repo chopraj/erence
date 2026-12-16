@@ -1,4 +1,4 @@
-use crate::command::diff::types::{DiffFullscreen, DiffLine, DiffPanelFocus};
+use crate::command::diff::types::{DiffLayout, DiffLine, DiffPanelFocus};
 
 /// Layout information for the diff panels
 #[derive(Debug, Clone)]
@@ -22,8 +22,8 @@ pub struct PanelLayout {
     pub show_sidebar: bool,
     /// Sidebar width if shown
     pub sidebar_width: u16,
-    /// Current fullscreen mode
-    pub diff_fullscreen: DiffFullscreen,
+    /// Current layout
+    pub diff_layout: DiffLayout,
 }
 
 impl PanelLayout {
@@ -32,29 +32,39 @@ impl PanelLayout {
         term_width: u16,
         sidebar_width: u16,
         show_sidebar: bool,
-        diff_fullscreen: DiffFullscreen,
+        diff_layout: DiffLayout,
     ) -> Self {
         let focus_indicator_width = 1u16;
-        let gutter_width = 5u16; // "1234 " format
+        let gutter_width = if diff_layout == DiffLayout::Unified {
+            6
+        } else {
+            5
+        };
         let border_width = 1u16;
 
         let diff_area_start = if show_sidebar { sidebar_width } else { 0 };
         let diff_area_width = term_width.saturating_sub(diff_area_start);
 
-        let (old_panel_x, old_panel_width, new_panel_x, new_panel_width) = match diff_fullscreen {
-            DiffFullscreen::OldOnly => {
+        let (old_panel_x, old_panel_width, new_panel_x, new_panel_width) = match diff_layout {
+            DiffLayout::Unified => {
+                // Both sides share one column. The row decides which side is selectable.
+                let x = diff_area_start + border_width;
+                let width = diff_area_width.saturating_sub(border_width * 2);
+                (x, width, x, width)
+            }
+            DiffLayout::OldOnly => {
                 // Old panel takes full width
                 let panel_x = diff_area_start + border_width;
                 let panel_width = diff_area_width.saturating_sub(border_width * 2);
                 (panel_x, panel_width, 0, 0)
             }
-            DiffFullscreen::NewOnly => {
+            DiffLayout::NewOnly => {
                 // New panel takes full width
                 let panel_x = diff_area_start + border_width;
                 let panel_width = diff_area_width.saturating_sub(border_width * 2);
                 (0, 0, panel_x, panel_width)
             }
-            DiffFullscreen::None => {
+            DiffLayout::Split => {
                 // Side-by-side: split evenly
                 let half_width = diff_area_width / 2;
                 let old_x = diff_area_start + border_width;
@@ -76,28 +86,28 @@ impl PanelLayout {
             border_width,
             show_sidebar,
             sidebar_width,
-            diff_fullscreen,
+            diff_layout,
         }
     }
 
     /// Determine which panel (if any) is at a given x coordinate
     pub fn panel_at_x(&self, x: u16) -> Option<DiffPanelFocus> {
-        match self.diff_fullscreen {
-            DiffFullscreen::OldOnly => {
+        match self.diff_layout {
+            DiffLayout::OldOnly => {
                 if self.old_panel_width > 0 && x >= self.old_panel_x && x < self.old_panel_x + self.old_panel_width {
                     Some(DiffPanelFocus::Old)
                 } else {
                     None
                 }
             }
-            DiffFullscreen::NewOnly => {
+            DiffLayout::NewOnly | DiffLayout::Unified => {
                 if self.new_panel_width > 0 && x >= self.new_panel_x && x < self.new_panel_x + self.new_panel_width {
                     Some(DiffPanelFocus::New)
                 } else {
                     None
                 }
             }
-            DiffFullscreen::None => {
+            DiffLayout::Split => {
                 if self.old_panel_width > 0 && x >= self.old_panel_x && x < self.old_panel_x + self.old_panel_width {
                     Some(DiffPanelFocus::Old)
                 } else if self.new_panel_width > 0 && x >= self.new_panel_x && x < self.new_panel_x + self.new_panel_width {
@@ -121,45 +131,15 @@ impl PanelLayout {
             return false;
         }
 
-        let rel_x = x.saturating_sub(panel_x);
-
-        // Layout within panel: [focus_indicator 1][line_num 4][space 1][content...]
-        // Clicking anywhere in the left margin (focus indicator + line numbers + space)
-        // should trigger line selection. So gutter starts at 0 for panels with focus indicator.
-        let gutter_start = 0;
-        let gutter_end = match panel {
-            DiffPanelFocus::Old => self.focus_indicator_width + self.gutter_width,
-            DiffPanelFocus::New => {
-                if self.diff_fullscreen == DiffFullscreen::NewOnly {
-                    self.focus_indicator_width + self.gutter_width
-                } else {
-                    self.gutter_width
-                }
-            }
-            DiffPanelFocus::None => return false,
-        };
-
-        rel_x >= gutter_start && rel_x < gutter_end
+        x >= panel_x && x - panel_x < self.content_x_offset(panel)
     }
 
     /// Get the x offset where content starts within a panel
     pub fn content_x_offset(&self, panel: DiffPanelFocus) -> u16 {
         match panel {
-            DiffPanelFocus::Old => {
-                // Old panel: [border 1][focus 1][gutter 5][content...]
-                self.focus_indicator_width + self.gutter_width
-            }
-            DiffPanelFocus::New => {
-                if self.diff_fullscreen == DiffFullscreen::NewOnly {
-                    // Fullscreen new: [border 1][focus 1][gutter 5][content...]
-                    self.focus_indicator_width + self.gutter_width
-                } else {
-                    // Side-by-side new: no focus indicator, no left border
-                    // [gutter 5][content...]
-                    self.gutter_width
-                }
-            }
             DiffPanelFocus::None => 0,
+            DiffPanelFocus::New if self.diff_layout == DiffLayout::Split => self.gutter_width,
+            _ => self.focus_indicator_width + self.gutter_width,
         }
     }
 

@@ -83,8 +83,8 @@ fn build_line_slots<'a, 'e>(
     slots
 }
 use crate::command::diff::types::{
-    ChangeType, DiffFullscreen, DiffLine, DiffPanelFocus, DiffViewSettings, FileDiff, FocusedPanel,
-    InlineSegment, Selection, SelectionMode, SidebarItem,
+    sidebar_width, ChangeType, DiffLayout, DiffLine, DiffPanelFocus, DiffViewSettings, FileDiff,
+    FocusedPanel, InlineSegment, Selection, SelectionMode, SidebarItem,
 };
 use crate::command::diff::PrInfo;
 
@@ -1279,7 +1279,7 @@ pub fn render_diff(
     viewed_files: &HashSet<usize>,
     settings: &DiffViewSettings,
     hunk_count: usize,
-    diff_fullscreen: DiffFullscreen,
+    diff_layout: DiffLayout,
     search_state: &SearchState,
     commit_ref: &str,
     pr_info: Option<&PrInfo>,
@@ -1338,7 +1338,7 @@ pub fn render_diff(
     };
 
     let main_area = if show_sidebar {
-        let sidebar_width = (area.width / 4).clamp(20, 35);
+        let sidebar_width = sidebar_width(area.width);
         let main_chunks = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Length(sidebar_width), Constraint::Min(0)])
@@ -1450,7 +1450,10 @@ pub fn render_diff(
         // Get file-level annotations for this file
         let file_annotations: Vec<&Annotation> = annotations
             .iter()
-            .filter(|a| a.filename == diff.filename && matches!(a.target, AnnotationTarget::File))
+            .filter(|a| {
+                a.filename == diff.filename
+                    && matches!(a.target, AnnotationTarget::File)
+            })
             .collect();
 
         // Collect line-range annotations for this file (New panel only)
@@ -1626,7 +1629,10 @@ pub fn render_diff(
         // Get file-level annotations for this file
         let file_annotations: Vec<&Annotation> = annotations
             .iter()
-            .filter(|a| a.filename == diff.filename && matches!(a.target, AnnotationTarget::File))
+            .filter(|a| {
+                a.filename == diff.filename
+                    && matches!(a.target, AnnotationTarget::File)
+            })
             .collect();
 
         // Collect line-range annotations for this file (Old panel only)
@@ -1787,10 +1793,11 @@ pub fn render_diff(
             );
         }
     } else {
-        let (old_area, new_area) = match diff_fullscreen {
-            DiffFullscreen::OldOnly => (Some(main_area), None),
-            DiffFullscreen::NewOnly => (None, Some(main_area)),
-            DiffFullscreen::None => {
+        let unified = diff_layout == DiffLayout::Unified;
+        let (old_area, new_area) = match diff_layout {
+            DiffLayout::OldOnly => (Some(main_area), None),
+            DiffLayout::NewOnly | DiffLayout::Unified => (None, Some(main_area)),
+            DiffLayout::Split => {
                 let content_chunks = Layout::default()
                     .direction(Direction::Horizontal)
                     .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -1799,11 +1806,19 @@ pub fn render_diff(
             }
         };
 
+        // The display row and source line diverge after insertions and deletions.
+        let source_offset = |panel| {
+            side_by_side
+                .iter()
+                .skip(scroll as usize)
+                .find_map(|line| line.line_number(panel))
+                .map_or(0, |n| n.saturating_sub(1))
+        };
         let old_context = compute_context_lines(
             &diff.old_content,
             &diff.filename,
             &trees.old_file_trees,
-            scroll as usize,
+            source_offset(DiffPanelFocus::Old),
             &settings.context,
             settings.tab_width,
         );
@@ -1811,11 +1826,15 @@ pub fn render_diff(
             &diff.new_content,
             &diff.filename,
             &trees.new_file_trees,
-            scroll as usize,
+            source_offset(DiffPanelFocus::New),
             &settings.context,
             settings.tab_width,
         );
-        let context_count = old_context.len().max(new_context.len());
+        let context_count = if unified {
+            new_context.len()
+        } else {
+            old_context.len().max(new_context.len())
+        };
 
         let reference_area = old_area.or(new_area).unwrap_or(main_area);
         let visible_height = reference_area.height.saturating_sub(2) as usize;
@@ -1835,7 +1854,10 @@ pub fn render_diff(
         // Collect file-level annotations
         let file_annotations: Vec<&Annotation> = annotations
             .iter()
-            .filter(|a| a.filename == diff.filename && matches!(a.target, AnnotationTarget::File))
+            .filter(|a| {
+                a.filename == diff.filename
+                    && matches!(a.target, AnnotationTarget::File)
+            })
             .collect();
 
         // Collect line-range annotations for this file
@@ -1904,7 +1926,7 @@ pub fn render_diff(
         // Add file-level slots at the top (after context lines)
         for slot in &file_slots {
             let num_lines = slot.height();
-            let slot_start = old_lines.len(); // same position in both panels
+            let slot_start = old_lines.len().max(new_lines.len());
             for _ in 0..num_lines {
                 if old_area.is_some() {
                     old_lines.push(Line::from(vec![Span::raw("")]));
@@ -1955,245 +1977,139 @@ pub fn render_diff(
                 }
             }
 
-            let old_selection_range =
-                get_selection_range_for_line(line_idx, DiffPanelFocus::Old, selection);
-            let new_selection_range =
-                get_selection_range_for_line(line_idx, DiffPanelFocus::New, selection);
-
-            let old_in_annotation =
-                is_in_ann_range(line_idx, Some(DiffPanelFocus::Old), &ann_index_ranges);
-            let new_in_annotation =
-                is_in_ann_range(line_idx, Some(DiffPanelFocus::New), &ann_index_ranges);
-
-            if new_in_annotation {
-                border_marker_rows.push(rendered_row);
-            }
-            rendered_row += 1;
-
-            let old_line_selected =
-                old_selection_range.map_or(false, |(s, e)| s == 0 && e == usize::MAX);
-            let new_line_selected =
-                new_selection_range.map_or(false, |(s, e)| s == 0 && e == usize::MAX);
             let old_start_len = old_lines.len();
             let new_start_len = new_lines.len();
 
-            if old_area.is_some() {
-                let mut old_spans: Vec<Span> = Vec::new();
-                old_spans.push(make_indicator_span(
-                    in_focused,
-                    old_in_annotation,
-                    old_line_selected,
-                    bg,
-                    focus_style,
-                    annotation_indicator_style,
-                ));
-                let mut old_line_pushed = false;
-                match &diff_line.old_line {
-                    Some((num, _text)) => {
-                        let prefix = format!("{:4} ", num);
-                        let gutter_bg = style.old_gutter_bg.unwrap_or(Color::Reset);
-                        let gutter_bg = if old_line_selected {
-                            blend_with_selection(if gutter_bg == Color::Reset {
-                                bg
-                            } else {
-                                gutter_bg
-                            })
-                        } else {
-                            gutter_bg
-                        };
-                        old_spans.push(Span::styled(
-                            prefix,
-                            Style::default()
-                                .fg(style.old_gutter_fg.unwrap_or(t.ui.line_number))
-                                .bg(gutter_bg),
-                        ));
-                        let matches = search_state.get_matches_for_line(line_idx, MatchPanel::Old);
-
-                        // Use word-level rendering for modified lines if segments are available
-                        let content_spans = if matches!(diff_line.change_type, ChangeType::Modified)
-                            && !hunk_viewed
-                        {
-                            if let Some(ref segments) = diff_line.old_segments {
-                                let emphasis_ranges = segments_to_emphasis_ranges(segments);
-                                apply_word_emphasis_highlight(
-                                    _text,
-                                    &diff.filename,
-                                    style.old_bg,
-                                    t.diff.deleted_word_bg,
-                                    &emphasis_ranges,
-                                    &matches,
-                                    Some(old_highlighter),
-                                    Some(*num),
-                                    settings.tab_width,
-                                )
-                            } else {
-                                apply_search_highlight(
-                                    _text,
-                                    &diff.filename,
-                                    style.old_bg,
-                                    &matches,
-                                    Some(old_highlighter),
-                                    Some(*num),
-                                    settings.tab_width,
-                                )
-                            }
-                        } else {
-                            apply_search_highlight(
-                                _text,
-                                &diff.filename,
-                                style.old_bg,
-                                &matches,
-                                Some(old_highlighter),
-                                Some(*num),
-                                settings.tab_width,
-                            )
-                        };
-                        // Apply selection highlighting
-                        let content_spans = apply_selection_to_spans(
-                            content_spans,
-                            old_selection_range,
-                            style.old_bg.unwrap_or(bg),
-                        );
-                        push_wrapped_diff_line(
-                            &mut old_lines,
-                            old_spans.clone(),
-                            content_spans,
-                            old_row_target_width,
-                            style.old_bg.unwrap_or(bg),
-                            settings.wrap,
-                        );
-                        old_line_pushed = true;
-                    }
-                    None => {
-                        // Fill the whole row (including the line-number gutter) with stripes,
-                        // extending past the visible viewport so horizontal scroll stays striped.
-                        let current_len: usize =
-                            old_spans.iter().map(|s| s.content.chars().count()).sum();
-                        let stripe_width = old_row_target_width.saturating_sub(current_len);
-                        old_spans.push(Span::styled(
-                            generate_stripe_pattern(stripe_width),
-                            Style::default().fg(t.diff.empty_placeholder_fg),
-                        ));
-                    }
+            // In unified mode the single column uses the old source for
+            // removals and the new source for additions and context.
+            let removed = unified && diff_line.new_line.is_none();
+            for (visible, old, indicator, lines, width) in [
+                (
+                    old_area.is_some(),
+                    true,
+                    true,
+                    &mut old_lines,
+                    old_row_target_width,
+                ),
+                (
+                    new_area.is_some(),
+                    removed,
+                    old_area.is_none(),
+                    &mut new_lines,
+                    new_row_target_width,
+                ),
+            ] {
+                if !visible {
+                    continue;
                 }
-                if !old_line_pushed {
-                    let old_spans =
-                        pad_line_bg(old_spans, old_row_target_width, style.old_bg.unwrap_or(bg));
-                    old_lines.push(Line::from(old_spans));
-                }
-            }
-
-            if new_area.is_some() {
-                let mut new_spans: Vec<Span> = Vec::new();
-                if old_area.is_none() {
-                    new_spans.push(make_indicator_span(
+                let (source, segments, highlighter) = if old {
+                    (
+                        &diff_line.old_line,
+                        &diff_line.old_segments,
+                        old_highlighter,
+                    )
+                } else {
+                    (
+                        &diff_line.new_line,
+                        &diff_line.new_segments,
+                        new_highlighter,
+                    )
+                };
+                let (panel, match_panel, word_bg) = if old {
+                    (DiffPanelFocus::Old, MatchPanel::Old, t.diff.deleted_word_bg)
+                } else {
+                    (DiffPanelFocus::New, MatchPanel::New, t.diff.added_word_bg)
+                };
+                let (line_bg, gutter_fg, gutter_bg) = if old {
+                    (style.old_bg, style.old_gutter_fg, style.old_gutter_bg)
+                } else {
+                    (style.new_bg, style.new_gutter_fg, style.new_gutter_bg)
+                };
+                let context = unified && matches!(diff_line.change_type, ChangeType::Equal);
+                let selection_panel = if context { selection.panel } else { panel };
+                let selection_range =
+                    get_selection_range_for_line(line_idx, selection_panel, selection);
+                let selected = selection_range == Some((0, usize::MAX));
+                let annotated = is_in_ann_range(
+                    line_idx,
+                    if context { None } else { Some(panel) },
+                    &ann_index_ranges,
+                );
+                let mut prefix = Vec::new();
+                if indicator {
+                    prefix.push(make_indicator_span(
                         in_focused,
-                        new_in_annotation,
-                        new_line_selected,
+                        annotated,
+                        selected,
                         bg,
                         focus_style,
                         annotation_indicator_style,
                     ));
+                } else if annotated {
+                    border_marker_rows.push(rendered_row);
                 }
-                let mut new_line_pushed = false;
-                match &diff_line.new_line {
-                    Some((num, _text)) => {
-                        let prefix = format!("{:4} ", num);
-                        let gutter_bg = style.new_gutter_bg.unwrap_or(Color::Reset);
-                        let gutter_bg = if new_line_selected {
-                            blend_with_selection(if gutter_bg == Color::Reset {
-                                bg
-                            } else {
-                                gutter_bg
-                            })
+                let Some((num, text)) = source else {
+                    let stripe_width = width.saturating_sub(prefix.len());
+                    prefix.push(Span::styled(
+                        generate_stripe_pattern(stripe_width),
+                        Style::default().fg(t.diff.empty_placeholder_fg),
+                    ));
+                    lines.push(Line::from(pad_line_bg(prefix, width, bg)));
+                    continue;
+                };
+                let mark = match (unified, diff_line.change_type) {
+                    (true, ChangeType::Delete) => "-",
+                    (true, ChangeType::Insert) => "+",
+                    (true, _) => " ",
+                    _ => "",
+                };
+                let gutter = gutter_bg.unwrap_or(bg);
+                prefix.push(Span::styled(
+                    format!("{num:4}{mark} "),
+                    Style::default()
+                        .fg(gutter_fg.unwrap_or(t.ui.line_number))
+                        .bg(if selected {
+                            blend_with_selection(gutter)
                         } else {
-                            gutter_bg
-                        };
-                        new_spans.push(Span::styled(
-                            prefix,
-                            Style::default()
-                                .fg(style.new_gutter_fg.unwrap_or(t.ui.line_number))
-                                .bg(gutter_bg),
-                        ));
-                        let matches = search_state.get_matches_for_line(line_idx, MatchPanel::New);
-
-                        // Use word-level rendering for modified lines if segments are available
-                        let content_spans = if matches!(diff_line.change_type, ChangeType::Modified)
-                            && !hunk_viewed
-                        {
-                            if let Some(ref segments) = diff_line.new_segments {
-                                let emphasis_ranges = segments_to_emphasis_ranges(segments);
-                                apply_word_emphasis_highlight(
-                                    _text,
-                                    &diff.filename,
-                                    style.new_bg,
-                                    t.diff.added_word_bg,
-                                    &emphasis_ranges,
-                                    &matches,
-                                    Some(new_highlighter),
-                                    Some(*num),
-                                    settings.tab_width,
-                                )
-                            } else {
-                                apply_search_highlight(
-                                    _text,
-                                    &diff.filename,
-                                    style.new_bg,
-                                    &matches,
-                                    Some(new_highlighter),
-                                    Some(*num),
-                                    settings.tab_width,
-                                )
-                            }
-                        } else {
-                            apply_search_highlight(
-                                _text,
-                                &diff.filename,
-                                style.new_bg,
-                                &matches,
-                                Some(new_highlighter),
-                                Some(*num),
-                                settings.tab_width,
-                            )
-                        };
-                        // Apply selection highlighting
-                        let content_spans = apply_selection_to_spans(
-                            content_spans,
-                            new_selection_range,
-                            style.new_bg.unwrap_or(bg),
-                        );
-                        push_wrapped_diff_line(
-                            &mut new_lines,
-                            new_spans.clone(),
-                            content_spans,
-                            new_row_target_width,
-                            style.new_bg.unwrap_or(bg),
-                            settings.wrap,
-                        );
-                        new_line_pushed = true;
-                    }
-                    None => {
-                        // Fill the whole row (including the line-number gutter) with stripes,
-                        // extending past the visible viewport so horizontal scroll stays striped.
-                        let current_len: usize =
-                            new_spans.iter().map(|s| s.content.chars().count()).sum();
-                        let stripe_width = new_row_target_width.saturating_sub(current_len);
-                        new_spans.push(Span::styled(
-                            generate_stripe_pattern(stripe_width),
-                            Style::default().fg(t.diff.empty_placeholder_fg),
-                        ));
-                    }
-                }
-                if !new_line_pushed {
-                    let new_spans =
-                        pad_line_bg(new_spans, new_row_target_width, style.new_bg.unwrap_or(bg));
-                    new_lines.push(Line::from(new_spans));
-                }
+                            gutter
+                        }),
+                ));
+                let matches = search_state.get_matches_for_line(line_idx, match_panel);
+                let content = if let Some(parts) = segments.as_ref().filter(|_| !hunk_viewed) {
+                    apply_word_emphasis_highlight(
+                        text,
+                        &diff.filename,
+                        line_bg,
+                        word_bg,
+                        &segments_to_emphasis_ranges(parts),
+                        &matches,
+                        Some(highlighter),
+                        Some(*num),
+                        settings.tab_width,
+                    )
+                } else {
+                    apply_search_highlight(
+                        text,
+                        &diff.filename,
+                        line_bg,
+                        &matches,
+                        Some(highlighter),
+                        Some(*num),
+                        settings.tab_width,
+                    )
+                };
+                let color = line_bg.unwrap_or(bg);
+                let content = apply_selection_to_spans(content, selection_range, color);
+                push_wrapped_diff_line(lines, prefix, content, width, color, settings.wrap);
             }
 
             let old_row_count = old_lines.len().saturating_sub(old_start_len);
             let new_row_count = new_lines.len().saturating_sub(new_start_len);
             let row_count = old_row_count.max(new_row_count);
+            rendered_row += row_count;
+            if row_count > 1 {
+                overlay_gaps.push((i, row_count - 1));
+            }
             if old_area.is_some() {
                 for _ in old_row_count..row_count {
                     old_lines.push(blank_diff_line(
@@ -2269,7 +2185,10 @@ pub fn render_diff(
                 .scroll((0, h_scroll))
                 .block(
                     Block::default()
-                        .title(Line::styled(" New ", title_style))
+                        .title(Line::styled(
+                            if unified { " [2] Unified " } else { " New " },
+                            title_style,
+                        ))
                         .borders(new_borders)
                         .style(Style::default().bg(bg))
                         .border_style(border_style),
@@ -2285,7 +2204,7 @@ pub fn render_diff(
 
             for &para_row in &border_marker_rows {
                 let screen_row = content_start + para_row as u16;
-                if screen_row < old_a.y + old_a.height - 1 {
+                if screen_row < old_a.bottom().saturating_sub(1) {
                     if let Some(cell) =
                         buf.cell_mut(ratatui::layout::Position::new(border_x, screen_row))
                     {
@@ -2359,7 +2278,7 @@ pub fn render_diff(
                         let num_rows = slot.height();
                         for row_offset in 0..num_rows {
                             let screen_row = content_start + line_pos as u16 + row_offset as u16;
-                            if screen_row < old_a.y + old_a.height - 1 {
+                            if screen_row < old_a.bottom().saturating_sub(1) {
                                 if let Some(cell) = buf
                                     .cell_mut(ratatui::layout::Position::new(border_x, screen_row))
                                 {

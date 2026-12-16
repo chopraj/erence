@@ -47,8 +47,8 @@ use super::render::{
 use super::state::{adjust_scroll_for_hunk, adjust_scroll_to_line, AppState};
 use super::theme;
 use super::types::{
-    ChangeType, CursorPosition, DiffFullscreen, DiffPanelFocus, FileStatus, FocusedPanel,
-    SelectionMode, SidebarItem,
+    sidebar_width, ChangeType, CursorPosition, DiffLayout, DiffPanelFocus, FileStatus,
+    FocusedPanel, SelectionMode, SidebarItem,
 };
 use super::watcher::{setup_watcher, WatchEvent};
 use super::{
@@ -107,24 +107,16 @@ fn max_h_scroll(state: &mut AppState, term_width: u16) -> u16 {
     }
 
     let sidebar_width = if state.show_sidebar {
-        (term_width / 4).clamp(20, 35)
+        sidebar_width(term_width)
     } else {
         0
     };
-    // The renderer collapses to a single panel for added or deleted files,
-    // regardless of the diff_fullscreen toggle, so mirror that here.
-    let effective_fullscreen = if diff.old_content.is_empty() && !diff.new_content.is_empty() {
-        DiffFullscreen::NewOnly
-    } else if !diff.old_content.is_empty() && diff.new_content.is_empty() {
-        DiffFullscreen::OldOnly
-    } else {
-        state.diff_fullscreen
-    };
+    let effective_layout = state.diff_layout.for_file(diff);
     let layout = PanelLayout::calculate(
         term_width,
         sidebar_width,
         state.show_sidebar,
-        effective_fullscreen,
+        effective_layout,
     );
 
     state.ensure_cache();
@@ -143,13 +135,8 @@ fn max_h_scroll(state: &mut AppState, term_width: u16) -> u16 {
     // Per-row overhead before the text: focus indicator (1 col) + line-number
     // gutter (5 cols). The new panel drops its indicator when it's rendered
     // alongside the old panel.
-    let gutter = layout.gutter_width as usize;
-    let old_overhead = layout.focus_indicator_width as usize + gutter;
-    let new_overhead = if layout.old_panel_width > 0 {
-        gutter
-    } else {
-        layout.focus_indicator_width as usize + gutter
-    };
+    let old_overhead = layout.content_x_offset(DiffPanelFocus::Old) as usize;
+    let new_overhead = layout.content_x_offset(DiffPanelFocus::New) as usize;
 
     let old_overflow = if layout.old_panel_width > 0 {
         (max_old + old_overhead).saturating_sub(layout.old_panel_width as usize)
@@ -181,7 +168,7 @@ fn max_sidebar_h_scroll(state: &AppState, term_width: u16) -> u16 {
     if !state.show_sidebar {
         return 0;
     }
-    let sidebar_width = (term_width / 4).clamp(20, 35) as usize;
+    let sidebar_width = sidebar_width(term_width) as usize;
     // Sidebar uses Borders::TOP | LEFT | BOTTOM (the right edge is shared
     // with the diff panel's left border), so only the left border eats width.
     let inner_width = sidebar_width.saturating_sub(1);
@@ -427,6 +414,7 @@ fn run_app_internal(
     let keymap = keymap::get();
     let mut pending_keys: Vec<Key> = Vec::new();
 
+    let mut last_size = None;
     'main: loop {
         if let Some(ref rx) = watch_rx {
             match rx.try_recv() {
@@ -463,6 +451,15 @@ fn run_app_internal(
             }
         }
 
+        let size = terminal.size()?;
+        state.adapt_layout(size.width);
+        let dimensions = (size, state.show_sidebar, state.diff_layout);
+        if last_size != Some(dimensions) {
+            ensure_sidebar_visible(&mut state, size.height.saturating_sub(5).max(1) as usize);
+            clamp_h_scroll(&mut state, size.width);
+            clamp_sidebar_h_scroll(&mut state, size.width);
+            last_size = Some(dimensions);
+        }
         let comparison = comparison_label(&options, state.diff_reference.as_deref(), backend);
         if state.file_diffs.is_empty() {
             let mut hints = Vec::new();
@@ -530,17 +527,17 @@ fn run_app_internal(
                     &state.viewed_files,
                     &state.settings,
                     hunk_count,
-                    state.diff_fullscreen,
+                    state.diff_layout,
                     &state.search_state,
                     commit_ref,
                     pr_info.as_ref(),
                     state.focused_hunk,
-                    &hunks,
+                    hunks,
                     state.stacked_mode,
                     state.current_commit(),
                     state.current_commit_index,
                     state.stacked_commits.len(),
-                    &side_by_side,
+                    side_by_side,
                     state.vcs_name,
                     &state.annotations,
                     &state.selection,
@@ -568,7 +565,7 @@ fn run_app_internal(
                     let term = frame.area();
                     let header_h: u16 = if state.stacked_mode { 1 } else { 0 };
                     let sidebar_w: u16 = if state.show_sidebar {
-                        (term.width / 4).clamp(20, 35)
+                        sidebar_width(term.width)
                     } else {
                         0
                     };
@@ -576,7 +573,7 @@ fn run_app_internal(
                         term.width,
                         sidebar_w,
                         state.show_sidebar,
-                        state.diff_fullscreen,
+                        state.diff_layout.for_file(diff),
                     );
 
                     let sel = &state.selection;
@@ -887,16 +884,11 @@ fn run_app_internal(
                                 }
                                 ModalResult::JumpToLine {
                                     file_index,
-                                    sbs_line_index,
-                                    panel: _panel,
+                                    line_no,
+                                    panel,
                                 } => {
-                                    // Reveal + switch to the target file, then pin the
-                                    // matched sbs line to the top of the content area.
-                                    // The diff view renders sticky-context rows and any
-                                    // file-level annotation slots ABOVE scroll=0, so
-                                    // setting scroll = sbs_line_index lands the line
-                                    // right beneath those — exactly where the user
-                                    // expects "pinned to the top" to be.
+                                    // Global search indexes paired rows. Resolve by source
+                                    // position, since the pane may have changed width.
                                     state.reveal_file(file_index);
                                     state.select_file(file_index);
                                     if let Some(idx) =
@@ -914,7 +906,17 @@ fn run_app_internal(
                                     let sbs_len = state.side_by_side_ref().len();
                                     let vh = terminal.size()?.height.saturating_sub(5) as usize;
                                     let max_scroll = sbs_len.saturating_sub(vh) as u16;
-                                    state.scroll = (sbs_line_index as u16).min(max_scroll);
+                                    let side = match panel {
+                                        super::search::MatchPanel::Old => DiffPanelFocus::Old,
+                                        super::search::MatchPanel::New => DiffPanelFocus::New,
+                                    };
+                                    if let Some(row) = find_sbs_index_for_line(
+                                        state.side_by_side_ref(),
+                                        side,
+                                        line_no,
+                                    ) {
+                                        state.scroll = row.min(max_scroll as usize) as u16;
+                                    }
                                     active_modal = None;
                                 }
                                 ModalResult::Compare(comparison) => {
@@ -955,25 +957,15 @@ fn run_app_internal(
                     let footer_height = 1u16;
                     let header_height = if state.stacked_mode { 1u16 } else { 0u16 };
                     let sidebar_width = if state.show_sidebar {
-                        (term_size.width / 4).clamp(20, 35)
+                        sidebar_width(term_size.width)
                     } else {
                         0u16
                     };
 
-                    // For new/deleted files the renderer uses a single full-width panel,
-                    // so override diff_fullscreen so PanelLayout matches.
-                    let effective_fullscreen = if !state.file_diffs.is_empty() {
-                        let d = &state.file_diffs[state.current_file];
-                        if d.old_content.is_empty() && !d.new_content.is_empty() {
-                            DiffFullscreen::NewOnly
-                        } else if !d.old_content.is_empty() && d.new_content.is_empty() {
-                            DiffFullscreen::OldOnly
-                        } else {
-                            state.diff_fullscreen
-                        }
-                    } else {
-                        state.diff_fullscreen
-                    };
+                    let effective_layout = state
+                        .file_diffs
+                        .get(state.current_file)
+                        .map_or(state.diff_layout, |file| state.diff_layout.for_file(file));
 
                     match mouse.kind {
                         MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
@@ -1107,7 +1099,7 @@ fn run_app_internal(
                                     term_size.width,
                                     sidebar_width,
                                     state.show_sidebar,
-                                    effective_fullscreen,
+                                    effective_layout,
                                 );
 
                                 if let Some(panel) = layout.panel_at_x(mouse.column) {
@@ -1135,6 +1127,13 @@ fn run_app_internal(
                                             continue;
                                         }
 
+                                        let panel = if effective_layout == DiffLayout::Unified
+                                            && state.side_by_side_ref()[line].new_line.is_none()
+                                        {
+                                            DiffPanelFocus::Old
+                                        } else {
+                                            panel
+                                        };
                                         let panel_x = match panel {
                                             DiffPanelFocus::Old => layout.old_panel_x,
                                             DiffPanelFocus::New => layout.new_panel_x,
@@ -1173,7 +1172,7 @@ fn run_app_internal(
                                             term_size.width,
                                             sidebar_width,
                                             state.show_sidebar,
-                                            effective_fullscreen,
+                                            effective_layout,
                                         );
 
                                         let rel_y = (mouse.row - content_start_y) as usize;
@@ -1359,6 +1358,7 @@ fn run_app_internal(
                         Some(Action::Quit) => break 'main,
                         Some(Action::FocusSidebar) => {
                             state.focused_panel = FocusedPanel::Sidebar;
+                            state.sidebar_override = Some(true);
                             state.show_sidebar = true;
                             if !matches!(
                                 state.sidebar_item_at_visible(state.sidebar_selected),
@@ -1376,6 +1376,7 @@ fn run_app_internal(
                         }
                         Some(Action::ToggleSidebar) => {
                             state.show_sidebar = !state.show_sidebar;
+                            state.sidebar_override = Some(state.show_sidebar);
                             if !state.show_sidebar {
                                 state.focused_panel = FocusedPanel::DiffView;
                             }
@@ -1470,11 +1471,15 @@ fn run_app_internal(
                             if !state.file_diffs.is_empty() {
                                 let diff = &state.file_diffs[state.current_file];
                                 if !diff.new_content.is_empty() {
-                                    state.diff_fullscreen = match state.diff_fullscreen {
-                                        DiffFullscreen::NewOnly => DiffFullscreen::None,
-                                        _ => DiffFullscreen::NewOnly,
+                                    let layout = if state.diff_layout == DiffLayout::NewOnly {
+                                        DiffLayout::adaptive(
+                                            terminal.size()?.width,
+                                            state.show_sidebar,
+                                        )
+                                    } else {
+                                        DiffLayout::NewOnly
                                     };
-                                    state.mark_search_dirty();
+                                    state.set_layout(layout);
                                 }
                             }
                         }
@@ -1482,17 +1487,22 @@ fn run_app_internal(
                             if !state.file_diffs.is_empty() {
                                 let diff = &state.file_diffs[state.current_file];
                                 if !diff.old_content.is_empty() {
-                                    state.diff_fullscreen = match state.diff_fullscreen {
-                                        DiffFullscreen::OldOnly => DiffFullscreen::None,
-                                        _ => DiffFullscreen::OldOnly,
+                                    let layout = if state.diff_layout == DiffLayout::OldOnly {
+                                        DiffLayout::adaptive(
+                                            terminal.size()?.width,
+                                            state.show_sidebar,
+                                        )
+                                    } else {
+                                        DiffLayout::OldOnly
                                     };
-                                    state.mark_search_dirty();
+                                    state.set_layout(layout);
                                 }
                             }
                         }
                         Some(Action::ResetFullscreen) => {
-                            state.diff_fullscreen = DiffFullscreen::None;
-                            state.mark_search_dirty();
+                            let layout =
+                                DiffLayout::adaptive(terminal.size()?.width, state.show_sidebar);
+                            state.set_layout(layout);
                         }
                         Some(Action::MoveDown) => {
                             if state.focused_panel == FocusedPanel::Sidebar {
@@ -1863,41 +1873,27 @@ fn run_app_internal(
                                     state.clear_selection();
                                 } else if let Some(hunk_index) = state.focused_hunk {
                                     // Tier 2: Focused hunk → line-range annotation for the hunk
-                                    let is_deleted =
-                                        !diff.old_content.is_empty() && diff.new_content.is_empty();
-                                    let hunk_panel = if is_deleted {
-                                        DiffPanelFocus::Old
-                                    } else {
-                                        DiffPanelFocus::New
-                                    };
-
                                     state.ensure_cache();
-                                    let sbs = state.side_by_side_ref();
-                                    let hunks = state.hunks_ref();
-                                    let hunk_start = hunks.get(hunk_index).copied().unwrap_or(0);
-                                    let next_hunk_start =
-                                        hunks.get(hunk_index + 1).copied().unwrap_or(sbs.len());
-
-                                    let mut actual_hunk_end = hunk_start;
-                                    for i in hunk_start..next_hunk_start {
-                                        if let Some(dl) = sbs.get(i) {
-                                            if !matches!(dl.change_type, ChangeType::Equal) {
-                                                actual_hunk_end = i;
-                                            }
-                                        }
-                                    }
-
-                                    let line_num = |dl: &super::types::DiffLine| {
-                                        dl.line_number(hunk_panel)
-                                            .or_else(|| dl.line_number(DiffPanelFocus::Old))
+                                    let rows = state.side_by_side_ref();
+                                    let Some(&start) = state.hunks_ref().get(hunk_index) else {
+                                        continue;
                                     };
-
-                                    let start_line =
-                                        sbs.get(hunk_start).and_then(line_num).unwrap_or(1);
-                                    let end_line = sbs
-                                        .get(actual_hunk_end)
-                                        .and_then(line_num)
-                                        .unwrap_or(start_line);
+                                    let changes = rows[start..].iter().take_while(|row| {
+                                        !matches!(row.change_type, ChangeType::Equal)
+                                    });
+                                    let hunk_panel = if state.diff_layout != DiffLayout::OldOnly
+                                        && changes.clone().any(|row| row.new_line.is_some())
+                                    {
+                                        DiffPanelFocus::New
+                                    } else {
+                                        DiffPanelFocus::Old
+                                    };
+                                    let mut numbers =
+                                        changes.filter_map(|row| row.line_number(hunk_panel));
+                                    let Some(start_line) = numbers.next() else {
+                                        continue;
+                                    };
+                                    let end_line = numbers.last().unwrap_or(start_line);
 
                                     let target = super::state::AnnotationTarget::LineRange {
                                         panel: hunk_panel,

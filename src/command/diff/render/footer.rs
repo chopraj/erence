@@ -38,7 +38,12 @@ pub fn truncate_path(path: &str, max_len: usize) -> String {
     if parts.len() <= 1 {
         // No directories, just truncate the filename at the end
         if path.len() > max_len {
-            return format!("{}...", &path[..max_len.saturating_sub(3)]);
+            return format!(
+                "{}...",
+                path.chars()
+                    .take(max_len.saturating_sub(3))
+                    .collect::<String>()
+            );
         }
         return path.to_string();
     }
@@ -83,7 +88,14 @@ pub fn truncate_path(path: &str, max_len: usize) -> String {
 
     let remaining = max_len.saturating_sub(prefix.len());
     if remaining > 3 && filename.len() > remaining {
-        format!("{}{}...", prefix, &filename[..remaining.saturating_sub(3)])
+        format!(
+            "{}{}...",
+            prefix,
+            filename
+                .chars()
+                .take(remaining.saturating_sub(3))
+                .collect::<String>()
+        )
     } else {
         format!("{}{}", prefix, filename)
     }
@@ -106,8 +118,8 @@ pub fn render_footer(frame: &mut Frame, footer_area: Rect, data: FooterData) {
             ),
             Span::styled("_", Style::default().fg(t.ui.text_muted).bg(bg)),
         ];
-        let remaining_width =
-            footer_area.width as usize - prefix.len() - data.search_state.query.len() - 1;
+        let remaining_width = (footer_area.width as usize)
+            .saturating_sub(prefix.len() + data.search_state.query.len() + 1);
         let mut spans = search_spans;
         spans.push(Span::styled(
             " ".repeat(remaining_width),
@@ -128,6 +140,29 @@ pub fn render_footer(frame: &mut Frame, footer_area: Rect, data: FooterData) {
         } else {
             ""
         };
+
+        if data.area_width < 64 {
+            let name = data.filename.rsplit('/').next().unwrap_or(data.filename);
+            let label = if let Some(notice) = data.notice {
+                format!(" {notice}")
+            } else if data.search_state.has_query() {
+                format!(
+                    " [{}] /{}",
+                    data.search_state.match_count(),
+                    data.search_state.query
+                )
+            } else {
+                format!(
+                    " {name}{viewed_indicator}  +{} -{}{watch_indicator}",
+                    data.line_stats_added, data.line_stats_removed
+                )
+            };
+            frame.render_widget(
+                Paragraph::new(label).style(Style::default().fg(t.ui.text_primary).bg(bg)),
+                footer_area,
+            );
+            return;
+        }
 
         // Build stats spans (shown after filename)
         let stats_spans: Vec<Span> = if data.search_state.has_query() {

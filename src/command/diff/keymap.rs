@@ -494,7 +494,7 @@ impl Keymap {
                     row(&[ToggleHunkViewed], "Mark hunk viewed & next hunk"),
                     row(&[ToggleNewFullscreen], "Toggle new panel fullscreen"),
                     row(&[ToggleOldFullscreen], "Toggle old panel fullscreen"),
-                    row(&[ResetFullscreen], "Reset fullscreen to side-by-side"),
+                    row(&[ResetFullscreen], "Return to adaptive layout"),
                 ],
             },
             KeyBindSection {

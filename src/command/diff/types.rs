@@ -229,11 +229,57 @@ impl Selection {
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
-pub enum DiffFullscreen {
+pub enum DiffLayout {
     #[default]
-    None,
+    Split,
+    Unified,
     OldOnly,
     NewOnly,
+}
+
+pub fn sidebar_width(width: u16) -> u16 {
+    (width / 4).clamp(20, 35)
+}
+
+impl DiffLayout {
+    pub fn adaptive(width: u16, sidebar: bool) -> Self {
+        let available = width.saturating_sub(if sidebar { sidebar_width(width) } else { 0 });
+        if available < 100 {
+            Self::Unified
+        } else {
+            Self::Split
+        }
+    }
+
+    pub fn for_file(self, file: &FileDiff) -> Self {
+        match (file.old_content.is_empty(), file.new_content.is_empty()) {
+            (true, false) => Self::NewOnly,
+            (false, true) => Self::OldOnly,
+            _ => self,
+        }
+    }
+}
+
+/// A source position survives changes in how many terminal rows a hunk occupies.
+#[derive(Clone, Copy)]
+pub struct LineAnchor {
+    pub panel: DiffPanelFocus,
+    pub number: usize,
+}
+
+impl LineAnchor {
+    pub fn at(lines: &[DiffLine], index: usize) -> Option<Self> {
+        let row = lines.get(index)?;
+        [DiffPanelFocus::Old, DiffPanelFocus::New]
+            .into_iter()
+            .find_map(|panel| row.line_number(panel).map(|number| Self { panel, number }))
+    }
+
+    pub fn index(self, lines: &[DiffLine]) -> Option<usize> {
+        lines
+            .iter()
+            .position(|row| row.line_number(self.panel) == Some(self.number))
+    }
 }
 
 #[derive(Clone)]

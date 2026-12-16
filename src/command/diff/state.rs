@@ -4,14 +4,16 @@ use std::time::{Duration, Instant, SystemTime};
 use tree_sitter::{Parser, Tree};
 
 use crate::command::diff::context::get_language_context;
-use crate::command::diff::diff_algo::{compute_side_by_side, count_added_removed, find_hunk_starts};
+use crate::command::diff::diff_algo::{
+    compute_rows, compute_side_by_side, count_added_removed, find_hunk_starts,
+};
 use crate::command::diff::hide;
 use crate::command::diff::highlight::FileHighlighter;
 
 use crate::command::diff::search::SearchState;
 use crate::command::diff::types::{
-    build_file_tree, CursorPosition, DiffFullscreen, DiffLine, DiffPanelFocus,
-    DiffViewSettings, FileDiff, FocusedPanel, Selection, SelectionMode, SidebarItem,
+    build_file_tree, CursorPosition, DiffLayout, DiffLine, DiffPanelFocus, DiffViewSettings,
+    FileDiff, FocusedPanel, LineAnchor, Selection, SelectionMode, SidebarItem,
 };
 use crate::vcs::StackedCommitInfo;
 
@@ -164,8 +166,10 @@ pub struct AppState {
     /// Values are hunk indices within that file's `find_hunk_starts` result.
     pub viewed_hunks: HashMap<String, HashSet<usize>>,
     pub show_sidebar: bool,
+    /// A manual toggle takes precedence over auto-hiding on small terminals.
+    pub sidebar_override: Option<bool>,
     pub settings: DiffViewSettings,
-    pub diff_fullscreen: DiffFullscreen,
+    pub diff_layout: DiffLayout,
     pub search_state: SearchState,
     pub needs_reload: bool,
     pub watching: bool,
@@ -301,8 +305,9 @@ impl AppState {
             viewed_files: HashSet::new(),
             viewed_hunks: HashMap::new(),
             show_sidebar: true,
+            sidebar_override: None,
             settings,
-            diff_fullscreen: DiffFullscreen::default(),
+            diff_layout: DiffLayout::default(),
             search_state: SearchState::default(),
             needs_reload: false,
             watching: false,
@@ -343,59 +348,55 @@ impl AppState {
         (0, 0)
     }
 
-    /// Get cached side_by_side diff for current file, computing if necessary
-    pub fn get_side_by_side(&mut self) -> &[DiffLine] {
-        if self.file_diffs.is_empty() {
-            return &[];
-        }
-
-        let current = self.current_file;
-        let needs_recompute = match &self.cached_side_by_side {
-            Some((cached_file, _)) => *cached_file != current,
-            None => true,
-        };
-
-        if needs_recompute {
-            let diff = &self.file_diffs[current];
-            let side_by_side = compute_side_by_side(
-                &diff.old_content,
-                &diff.new_content,
-                self.settings.tab_width,
-            );
-            let hunks = find_hunk_starts(&side_by_side);
-            let total = side_by_side.len();
-            self.cached_side_by_side = Some((current, side_by_side));
-            self.cached_hunks = Some((current, hunks));
-            self.cached_total_lines = Some((current, total));
-            let filename = self.file_diffs[current].filename.clone();
-            let old_source = &self.file_diffs[current].old_content;
-            let new_source = &self.file_diffs[current].new_content;
-            let Some(lang_ctx) = get_language_context(&filename) else {
-                return &self.cached_side_by_side.as_ref().unwrap().1;
-            };
-            let mut parser = Parser::new();
-            if parser.set_language(&lang_ctx.language).is_ok() {
-                let old_tree = self.cached_trees.old_file_trees.get(&filename);
-                if let Some(tree) = parser.parse(old_source, old_tree) {
-                    self.cached_trees
-                        .old_file_trees
-                        .insert(filename.clone(), tree);
-                }
-                let new_tree = self.cached_trees.new_file_trees.get(&filename);
-                if let Some(tree) = parser.parse(new_source, new_tree) {
-                    self.cached_trees.new_file_trees.insert(filename, tree);
-                }
-            }
-        }
-
-        &self.cached_side_by_side.as_ref().unwrap().1
+    pub fn get_hunks(&mut self) -> &[usize] {
+        self.ensure_cache();
+        self.hunks_ref()
     }
 
-    /// Get cached hunk starts for current file
-    pub fn get_hunks(&mut self) -> &[usize] {
-        // Ensure side_by_side is computed (which also computes hunks)
-        let _ = self.get_side_by_side();
-        &self.cached_hunks.as_ref().unwrap().1
+    pub fn adapt_layout(&mut self, width: u16) {
+        self.show_sidebar = self.sidebar_override.unwrap_or(width >= 64);
+        if !self.show_sidebar {
+            self.focused_panel = FocusedPanel::DiffView;
+        }
+        if matches!(self.diff_layout, DiffLayout::Split | DiffLayout::Unified) {
+            self.set_layout(DiffLayout::adaptive(width, self.show_sidebar));
+        }
+    }
+
+    pub fn set_layout(&mut self, layout: DiffLayout) {
+        if self.diff_layout == layout {
+            return;
+        }
+        let reflow = (layout == DiffLayout::Unified) != (self.diff_layout == DiffLayout::Unified);
+        self.search_dirty = true;
+        if reflow && !self.file_diffs.is_empty() {
+            self.ensure_cache();
+            let rows = self.side_by_side_ref();
+            let anchor = LineAnchor::at(rows, self.scroll as usize);
+            let selected = |index: usize| {
+                let panel = self.selection.panel;
+                rows.get(index)?
+                    .line_number(panel)
+                    .map(|number| LineAnchor { panel, number })
+            };
+            let endpoints =
+                selected(self.selection.anchor.line).zip(selected(self.selection.head.line));
+            self.diff_layout = layout;
+            self.cached_side_by_side = None;
+            self.ensure_cache();
+            let rows = self.side_by_side_ref();
+            let scroll = anchor.and_then(|a| a.index(rows));
+            let selection = endpoints.and_then(|(a, b)| a.index(rows).zip(b.index(rows)));
+            self.scroll = scroll.unwrap_or(0).min(u16::MAX as usize) as u16;
+            if let Some((a, b)) = selection {
+                self.selection.anchor.line = a;
+                self.selection.head.line = b;
+            } else {
+                self.clear_selection();
+            }
+        } else {
+            self.diff_layout = layout;
+        }
     }
 
     /// Ensure the side_by_side and hunk caches are populated for the current file.
@@ -411,10 +412,11 @@ impl AppState {
         };
         if needs_recompute {
             let diff = &self.file_diffs[current];
-            let sbs = compute_side_by_side(
+            let sbs = compute_rows(
                 &diff.old_content,
                 &diff.new_content,
                 self.settings.tab_width,
+                self.diff_layout == DiffLayout::Unified,
             );
             let hnks = find_hunk_starts(&sbs);
             let total = sbs.len();
@@ -470,7 +472,7 @@ impl AppState {
                 Some((_, data)) => data.as_slice(),
                 None => &[],
             };
-            self.search_state.update_matches(sbs, self.diff_fullscreen);
+            self.search_state.update_matches(sbs, self.diff_layout);
             self.search_dirty = false;
         }
     }
@@ -867,7 +869,9 @@ impl AppState {
 
     pub fn select_file(&mut self, file_index: usize) {
         self.current_file = file_index;
-        self.diff_fullscreen = DiffFullscreen::None;
+        if self.diff_layout != DiffLayout::Unified {
+            self.diff_layout = DiffLayout::Split;
+        }
         self.clear_selection(); // Clear selection when changing files
         self.invalidate_cache(); // Clear cache for new file
 
@@ -1078,6 +1082,65 @@ mod tests {
             status: FileStatus::Added,
             is_binary: false,
         }
+    }
+
+    #[test]
+    fn resize_preserves_source_line_selection_hunks_and_search() {
+        let mut file = make_file_diff("a.txt");
+        file.old_content = "old\ncontext\nremoved\n".into();
+        file.new_content = "new\ncontext\nadded\n".into();
+        let mut state = AppState::new(vec![file], None);
+        state.scroll = 1;
+        state.focused_hunk = Some(1);
+        state
+            .viewed_hunks
+            .entry("a.txt".into())
+            .or_default()
+            .insert(0);
+        state.start_selection(
+            DiffPanelFocus::New,
+            CursorPosition { line: 2, column: 0 },
+            SelectionMode::Line,
+        );
+        state.end_drag();
+        state.search_state.query = "context".into();
+        state.adapt_layout(85);
+        state.update_search_matches();
+        assert_eq!(state.diff_layout, DiffLayout::Unified);
+        assert_eq!(state.scroll, 2);
+        assert_eq!(state.selection.anchor.line, 4);
+        assert_eq!(state.search_state.match_count(), 1);
+        assert_eq!(state.focused_hunk, Some(1));
+        assert_eq!(state.hunks_ref(), [0, 3]);
+        state.adapt_layout(160);
+        state.update_search_matches();
+        assert_eq!(state.diff_layout, DiffLayout::Split);
+        assert_eq!(state.scroll, 1);
+        assert_eq!(state.selection.anchor.line, 2);
+        assert_eq!(state.search_state.match_count(), 2);
+        assert!(state.viewed_hunks["a.txt"].contains(&0));
+    }
+
+    #[test]
+    fn layout_respects_available_width_and_manual_choices() {
+        assert_eq!(DiffLayout::adaptive(99, false), DiffLayout::Unified);
+        assert_eq!(DiffLayout::adaptive(100, false), DiffLayout::Split);
+        assert_eq!(DiffLayout::adaptive(120, true), DiffLayout::Unified);
+        assert_eq!(DiffLayout::adaptive(140, true), DiffLayout::Split);
+        let mut state = AppState::new(vec![], None);
+        state.adapt_layout(50);
+        assert!(!state.show_sidebar);
+        state.adapt_layout(90);
+        assert!(state.show_sidebar);
+        state.set_layout(DiffLayout::OldOnly);
+        state.sidebar_override = Some(false);
+        state.adapt_layout(160);
+        assert_eq!(state.diff_layout, DiffLayout::OldOnly);
+        assert!(!state.show_sidebar);
+        assert_eq!(
+            DiffLayout::Unified.for_file(&make_file_diff("new")),
+            DiffLayout::NewOnly
+        );
     }
 
     #[test]

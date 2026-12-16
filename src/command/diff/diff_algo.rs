@@ -99,6 +99,10 @@ pub fn count_added_removed(old: &str, new: &str) -> (usize, usize) {
 /// This algorithm pairs consecutive deletions with consecutive insertions,
 /// showing them on the same row. This avoids the visual offset where a modified
 pub fn compute_side_by_side(old: &str, new: &str, tab_width: usize) -> Vec<DiffLine> {
+    compute_rows(old, new, tab_width, false)
+}
+
+pub fn compute_rows(old: &str, new: &str, tab_width: usize, unified: bool) -> Vec<DiffLine> {
     let diff = TextDiff::from_lines(old, new);
     let mut lines = Vec::new();
     let mut old_num = 1usize;
@@ -150,6 +154,7 @@ pub fn compute_side_by_side(old: &str, new: &str, tab_width: usize) -> Vec<DiffL
 
                 // Pair deletions with insertions
                 let max_len = deletions.len().max(insertions.len());
+                let mut added = Vec::new();
                 for j in 0..max_len {
                     let old_line = deletions.get(j).cloned();
                     let new_line = insertions.get(j).cloned();
@@ -178,6 +183,29 @@ pub fn compute_side_by_side(old: &str, new: &str, tab_width: usize) -> Vec<DiffL
                             (None, None)
                         };
 
+                    // A unified hunk shows the complete old block before the new
+                    // block, retaining word-level emphasis from the pairing.
+                    if unified {
+                        if old_line.is_some() {
+                            lines.push(DiffLine {
+                                old_line,
+                                new_line: None,
+                                change_type: ChangeType::Delete,
+                                old_segments,
+                                new_segments: None,
+                            });
+                        }
+                        if new_line.is_some() {
+                            added.push(DiffLine {
+                                old_line: None,
+                                new_line,
+                                change_type: ChangeType::Insert,
+                                old_segments: None,
+                                new_segments,
+                            });
+                        }
+                        continue;
+                    }
                     lines.push(DiffLine {
                         old_line,
                         new_line,
@@ -186,6 +214,7 @@ pub fn compute_side_by_side(old: &str, new: &str, tab_width: usize) -> Vec<DiffL
                         new_segments,
                     });
                 }
+                lines.extend(added);
             }
             ChangeTag::Insert => {
                 // Handle insertions that aren't preceded by deletions
@@ -218,4 +247,38 @@ pub fn find_hunk_starts(lines: &[DiffLine]) -> Vec<usize> {
         }
     }
     hunks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::diff::types::DiffPanelFocus::{New, Old};
+
+    #[test]
+    fn unified_groups_replacements_and_preserves_source_positions() {
+        let old = "top\nlet x = 1;\nlet y = 2;\nnext\nend\n";
+        let new = "top\nlet x = 3;\nlet y = 4;\nextra\nnext\n";
+        let rows = compute_rows(old, new, 4, true);
+        let numbers: Vec<_> = rows
+            .iter()
+            .map(|row| (row.line_number(Old), row.line_number(New)))
+            .collect();
+        assert_eq!(
+            numbers,
+            [
+                (Some(1), Some(1)),
+                (Some(2), None),
+                (Some(3), None),
+                (None, Some(2)),
+                (None, Some(3)),
+                (None, Some(4)),
+                (Some(4), Some(5)),
+                (Some(5), None),
+            ]
+        );
+        assert!(rows[1].old_segments.is_some());
+        assert!(rows[3].new_segments.is_some());
+        assert_eq!(find_hunk_starts(&rows), [1, 7]);
+        assert_eq!(find_hunk_starts(&compute_side_by_side(old, new, 4)), [1, 5]);
+    }
 }

@@ -29,7 +29,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Commands {
-    /// Launch interactive side-by-side diff viewer
+    /// Launch the adaptive unified and side-by-side diff viewer
     Diff(DiffOptions),
 }
 

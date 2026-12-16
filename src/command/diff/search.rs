@@ -1,5 +1,5 @@
 use super::text_edit::erase_word_backward;
-use super::types::{DiffFullscreen, DiffLine};
+use super::types::{DiffLayout, DiffLine};
 
 #[derive(Default, Clone, Copy, PartialEq)]
 pub enum SearchMode {
@@ -77,7 +77,7 @@ impl SearchState {
         !self.query.is_empty()
     }
 
-    pub fn update_matches(&mut self, lines: &[DiffLine], fullscreen: DiffFullscreen) {
+    pub fn update_matches(&mut self, lines: &[DiffLine], layout: DiffLayout) {
         if self.query.is_empty() {
             self.matches.clear();
             self.current_match = None;
@@ -97,7 +97,9 @@ impl SearchState {
 
         for (i, line) in lines.iter().enumerate() {
             // Find all occurrences in old panel
-            if !matches!(fullscreen, DiffFullscreen::NewOnly) {
+            if layout != DiffLayout::NewOnly
+                && !(layout == DiffLayout::Unified && line.new_line.is_some())
+            {
                 if let Some((_, text)) = &line.old_line {
                     let text_lower = text.to_lowercase();
                     let mut start = 0;
@@ -109,13 +111,13 @@ impl SearchState {
                             end_col: abs_pos + query_len,
                             panel: MatchPanel::Old,
                         });
-                        start = abs_pos + 1;
+                        start = abs_pos + text_lower[abs_pos..].chars().next().unwrap().len_utf8();
                     }
                 }
             }
 
             // Find all occurrences in new panel
-            if !matches!(fullscreen, DiffFullscreen::OldOnly) {
+            if !matches!(layout, DiffLayout::OldOnly) {
                 if let Some((_, text)) = &line.new_line {
                     let text_lower = text.to_lowercase();
                     let mut start = 0;
@@ -127,7 +129,7 @@ impl SearchState {
                             end_col: abs_pos + query_len,
                             panel: MatchPanel::New,
                         });
-                        start = abs_pos + 1;
+                        start = abs_pos + text_lower[abs_pos..].chars().next().unwrap().len_utf8();
                     }
                 }
             }
