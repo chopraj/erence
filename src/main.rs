@@ -10,6 +10,7 @@ mod vcs;
 
 fn main() {
     if let Err(e) = run() {
+        command::diff::rex::failed();
         eprintln!("\x1b[91m\rerror:\x1b[0m {e}");
         process::exit(1);
     }

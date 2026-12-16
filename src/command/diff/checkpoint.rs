@@ -178,13 +178,13 @@ impl Checkpoint {
         changed: Option<&HashSet<String>>,
         options: &DiffOptions,
         backend: &dyn VcsBackend,
-    ) {
-        self.ordinary(state).reload(files, changed);
+    ) -> bool {
+        let updated = self.ordinary(state).reload(files, changed);
         let Some(snapshot) = &self.baseline else {
-            return;
+            return updated;
         };
         if !self.show_on_reload && !self.active() && !self.away {
-            return;
+            return updated;
         }
         let full = self.full.as_deref().unwrap_or(state);
         let changes = snapshot.changes(full, options, backend);
@@ -210,6 +210,7 @@ impl Checkpoint {
         }
         self.check_delta_comments(state);
         self.show_on_reload = false;
+        updated
     }
 }
 

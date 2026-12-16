@@ -12,6 +12,7 @@ pub mod highlight;
 pub(crate) mod keymap;
 mod render;
 mod review;
+pub(crate) mod rex;
 mod search;
 mod state;
 mod sticky_lines;
@@ -355,6 +356,7 @@ pub fn run_diff_ui(mut options: DiffOptions, backend: &dyn VcsBackend) -> io::Re
 
     // Resolve --detect-pr into options.pr
     if options.detect_pr && options.pr.is_none() {
+        rex::loading();
         let mut spinner = Spinner::new(
             spinners::Dots,
             "Detecting PR for current branch",
@@ -367,6 +369,7 @@ pub fn run_diff_ui(mut options: DiffOptions, backend: &dyn VcsBackend) -> io::Re
             }
             Err(e) => {
                 spinner.fail(&e);
+                rex::failed();
                 process::exit(1);
             }
         }
@@ -374,6 +377,7 @@ pub fn run_diff_ui(mut options: DiffOptions, backend: &dyn VcsBackend) -> io::Re
 
     // Handle PR mode
     if let Some(ref pr_input) = options.pr {
+        rex::loading();
         let spinner_msg = match parse_pr_input(pr_input) {
             Some((Some(owner), Some(repo), number)) => {
                 format!("Fetching PR {}/{}#{}", owner, repo, number)
@@ -391,6 +395,7 @@ pub fn run_diff_ui(mut options: DiffOptions, backend: &dyn VcsBackend) -> io::Re
             }
             Err(e) => {
                 spinner.fail(&e);
+                rex::failed();
                 process::exit(1);
             }
         }
@@ -399,6 +404,7 @@ pub fn run_diff_ui(mut options: DiffOptions, backend: &dyn VcsBackend) -> io::Re
     // Also check if the reference looks like a PR (number or URL)
     if let Some(CommitReference::Single(ref input)) = options.reference {
         if input.contains("/pull/") || input.parse::<u64>().is_ok() {
+            rex::loading();
             let spinner_msg = match parse_pr_input(input) {
                 Some((Some(owner), Some(repo), number)) => {
                     format!("Fetching PR {}/{}#{}", owner, repo, number)
@@ -416,6 +422,7 @@ pub fn run_diff_ui(mut options: DiffOptions, backend: &dyn VcsBackend) -> io::Re
                 }
                 Err(e) => {
                     spinner.fail(&e);
+                    rex::failed();
                     process::exit(1);
                 }
             }

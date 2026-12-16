@@ -100,7 +100,7 @@ Add [contrib/rex.lua](contrib/rex.lua) once to `~/.config/rex/init.lua`, then ru
 | `Ctrl+B` then `Shift+D` | Open a side-by-side split, dock a floating review or float the focused split. |
 | `q` | Quit the viewer. |
 
-Each worktree gets its own viewer within a Rex window. Hiding it keeps the process alive.
+Each worktree gets its own viewer within a Rex window. Hiding it keeps the process alive. Rex activity shows PR fetch progress, watched edits, files that need another review, outdated comments and review completion. The activity messages contain counts only, with no code, paths or comments.
 
 ### Changes since a checkpoint
 

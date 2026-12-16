@@ -394,6 +394,7 @@ fn fetch_pr_file_contents_parallel(
                     Side::New => contents[idx].1 = content,
                 }
                 done += 1;
+                super::rex::fetching(done, total);
                 last_finished = Some(filename);
             }
         }

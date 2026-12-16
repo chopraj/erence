@@ -796,8 +796,12 @@ impl AppState {
     }
 
     /// Reload file diffs, optionally unmarking changed files from viewed set.
-    /// Preserves scroll position and current file when possible.
-    pub fn reload(&mut self, file_diffs: Vec<FileDiff>, changed_files: Option<&HashSet<String>>) {
+    /// Returns whether the comparison changed, ignoring unrelated watch events.
+    pub fn reload(
+        &mut self,
+        file_diffs: Vec<FileDiff>,
+        changed_files: Option<&HashSet<String>>,
+    ) -> bool {
         // Store current state to preserve
         let old_filename = self
             .file_diffs
@@ -822,10 +826,14 @@ impl AppState {
         viewed_filenames.extend(self.hidden_viewed.drain());
         // Refreshes can also come from the index or a manual reload, without
         // a per-path watcher event. Don't carry marks onto a different diff.
+        let mut changed = previous.len() != file_diffs.len();
         for file in &file_diffs {
-            if previous.get(file.filename.as_str()).is_some_and(|old| {
-                old.old_content != file.old_content || old.new_content != file.new_content
+            if previous.get(file.filename.as_str()).is_none_or(|old| {
+                old.old_content != file.old_content
+                    || old.new_content != file.new_content
+                    || old.status != file.status
             }) {
+                changed = true;
                 viewed_filenames.remove(&file.filename);
                 self.viewed_hunks.remove(&file.filename);
             }
@@ -903,6 +911,7 @@ impl AppState {
             self.scroll = old_scroll.min(max_scroll as u16);
             self.h_scroll = old_h_scroll;
         }
+        changed
     }
 
     /// Shows or hides the files that match the hide patterns.

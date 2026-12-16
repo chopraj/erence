@@ -46,6 +46,7 @@ use super::render::{
     ModalFileStatus, ModalResult,
 };
 use super::review::Review;
+use super::rex;
 use super::state::{adjust_scroll_for_hunk, adjust_scroll_to_line, AppState};
 use super::theme;
 use super::types::{
@@ -253,7 +254,7 @@ pub fn run_app_with_pr(
 ) -> io::Result<()> {
     match load_pr_file_diffs(&pr_info) {
         Ok(file_diffs) => run_app_internal(options, Some(pr_info), file_diffs, None, backend),
-        Err(_) => std::process::exit(1),
+        Err(e) => Err(io::Error::other(e)),
     }
 }
 
@@ -443,6 +444,7 @@ fn run_app_internal(
     let mut pending_keys: Vec<Key> = Vec::new();
 
     let mut checkpoint = Checkpoint::default();
+    let mut activity = rex::Activity::default();
     let mut last_size = None;
     let mut last_input: Option<Instant> = None;
     'main: loop {
@@ -470,6 +472,7 @@ fn run_app_internal(
                 match load_pr_file_diffs(pr) {
                     Ok(diffs) => diffs,
                     Err(e) => {
+                        rex::failed();
                         state.set_notice(format!("Could not refresh PR: {e}"));
                         state.needs_reload = false;
                         continue;
@@ -490,6 +493,7 @@ fn run_app_internal(
                     state.set_notice(format!("Could not save review: {error}"));
                     continue;
                 }
+                activity = rex::Activity::default();
                 checkpoint.reset(&mut state);
                 review_path = path;
                 state.reload(file_diffs, None);
@@ -497,21 +501,28 @@ fn run_app_internal(
                 review.restore(&mut state, None);
                 last_size = None;
             } else {
-                checkpoint.reload(
+                let viewed = state.viewed_files.len();
+                let was_delta = checkpoint.active();
+                let updated = checkpoint.reload(
                     &mut state,
                     file_diffs,
                     changed_files.as_ref(),
                     &options,
                     backend,
                 );
+                if was_delta == checkpoint.active() && pr_info.is_none() {
+                    activity.changed(viewed, &state, updated && changed_files.is_some());
+                }
             }
 
             // Re-sync viewed files from GitHub in PR mode
             if let Some(ref pr) = pr_info {
                 sync_viewed_files_from_github(pr, &mut state);
+                activity = rex::Activity::default();
             }
         }
 
+        activity.update(&state, &checkpoint);
         let size = terminal.size()?;
         state.adapt_layout(size.width);
         let dimensions = (size, state.show_sidebar, state.diff_layout);
@@ -735,6 +746,7 @@ fn run_app_internal(
             if matches!(current_event, Event::Key(_))
                 || matches!(current_event, Event::Mouse(m) if m.kind != MouseEventKind::Moved)
             {
+                activity.acknowledge();
                 last_input = Some(Instant::now());
             }
             let visible_height = terminal.size()?.height.saturating_sub(2) as usize;
@@ -756,6 +768,7 @@ fn run_app_internal(
                     checkpoint.away = true;
                 }
                 Event::FocusGained if options.rex_overlay && checkpoint.away => {
+                    activity.acknowledge();
                     checkpoint.away = false;
                     if checkpoint.available() && annotation_editor.is_none() && active_modal.is_none() {
                         checkpoint.show(&mut state);
@@ -2258,6 +2271,7 @@ fn run_app_internal(
         }
     }
 
+    activity.clear();
     let _ = execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags);
     execute!(
         terminal.backend_mut(),
