@@ -27,6 +27,9 @@ pub enum Comparison {
     Unstaged,
     /// What `head` adds since it left `base` (`base...head`).
     Branches { base: String, head: String },
+    /// The current branch's commits since it left `base`, plus its
+    /// uncommitted changes (`base...-`).
+    BranchWithUncommitted { base: String },
 }
 
 impl Comparison {
@@ -38,6 +41,9 @@ impl Comparison {
                 from: base.clone(),
                 to: head.clone(),
             }),
+            Comparison::BranchWithUncommitted { base } => {
+                Some(CommitReference::MergeBaseToWorkingTree { from: base.clone() })
+            }
             _ => None,
         };
     }
@@ -54,17 +60,27 @@ enum Row {
         label: &'static str,
         detail: &'static str,
     },
+    /// The current branch plus uncommitted changes, against a base picked next.
+    WithUncommitted,
     Branch(usize),
 }
 
 enum Step {
     Show,
-    Base { head: String },
+    /// `uncommitted` adds the working tree to the comparison.
+    Base {
+        head: String,
+        uncommitted: bool,
+    },
 }
 
 pub struct ComparePicker {
     branches: Vec<BranchInfo>,
     default_branch: Option<String>,
+    /// The checked-out branch, or "HEAD" when it is detached.
+    current: String,
+    /// "<current> + uncommitted"
+    with_uncommitted_label: String,
     has_index: bool,
     now: i64,
     step: Step,
@@ -112,10 +128,16 @@ impl ComparePicker {
             .collect();
         branches.retain(|b| !duplicates.contains(&b.name));
         branches.sort_by(|a, b| a.is_remote.cmp(&b.is_remote).then(b.time.cmp(&a.time)));
+        let current = branches
+            .iter()
+            .find(|b| b.is_head)
+            .map_or("HEAD".to_string(), |b| b.name.clone());
 
         let mut picker = Self {
             branches,
             default_branch,
+            with_uncommitted_label: format!("{} + uncommitted", current),
+            current,
             has_index,
             now,
             step: Step::Show,
@@ -134,6 +156,9 @@ impl ComparePicker {
             label: "Uncommitted changes",
             detail: "HEAD → working tree",
         }];
+        if !self.branches.is_empty() {
+            rows.push(Row::WithUncommitted);
+        }
         if self.has_index {
             rows.push(Row::Mode {
                 comparison: Comparison::Staged,
@@ -150,7 +175,7 @@ impl ComparePicker {
         self.set_step(Step::Show, rows);
     }
 
-    fn base_step(&mut self, head: String) {
+    fn base_step(&mut self, head: String, uncommitted: bool) {
         let mut rows: Vec<Row> = (0..self.branches.len())
             .filter(|&i| self.branches[i].name != head)
             .map(Row::Branch)
@@ -162,7 +187,7 @@ impl ComparePicker {
             let row = rows.remove(pos);
             rows.insert(0, row);
         }
-        self.set_step(Step::Base { head }, rows);
+        self.set_step(Step::Base { head, uncommitted }, rows);
     }
 
     fn set_step(&mut self, step: Step, rows: Vec<Row>) {
@@ -175,6 +200,7 @@ impl ComparePicker {
     fn row_text(&self, row: &Row) -> &str {
         match row {
             Row::Mode { label, .. } => label,
+            Row::WithUncommitted => &self.with_uncommitted_label,
             Row::Branch(i) => &self.branches[*i].name,
         }
     }
@@ -234,14 +260,23 @@ impl ComparePicker {
         let row = &self.rows[*self.filtered.get(self.selected)?];
         let branch = match row {
             Row::Mode { comparison, .. } => return Some(PickerResult::Pick(comparison.clone())),
+            Row::WithUncommitted => {
+                self.base_step(self.current.clone(), true);
+                return None;
+            }
             Row::Branch(i) => self.branches[*i].name.clone(),
         };
         match &self.step {
             Step::Show => {
-                self.base_step(branch);
+                self.base_step(branch, false);
                 None
             }
-            Step::Base { head } => Some(PickerResult::Pick(Comparison::Branches {
+            Step::Base {
+                uncommitted: true, ..
+            } => Some(PickerResult::Pick(Comparison::BranchWithUncommitted {
+                base: branch,
+            })),
+            Step::Base { head, .. } => Some(PickerResult::Pick(Comparison::Branches {
                 base: branch,
                 head: head.clone(),
             })),
@@ -262,9 +297,18 @@ impl ComparePicker {
                 " Compare ".to_string(),
                 "Pick the changes to show. After a branch, you pick its base.".to_string(),
             ),
-            Step::Base { head } => (
+            Step::Base {
+                head,
+                uncommitted: false,
+            } => (
                 format!(" Compare {} with ", head),
                 "Pick a base. Shows the branch's changes since the base. Esc: back.".to_string(),
+            ),
+            Step::Base {
+                uncommitted: true, ..
+            } => (
+                format!(" Compare {} with ", self.with_uncommitted_label),
+                "Pick a base. Shows all your work since the base. Esc: back.".to_string(),
             ),
         };
         let block = Block::default()
@@ -300,7 +344,10 @@ impl ComparePicker {
             .branches
             .iter()
             .map(|b| b.name.chars().count())
-            .chain(std::iter::once("Uncommitted changes".len()))
+            .chain([
+                "Uncommitted changes".len(),
+                self.with_uncommitted_label.chars().count(),
+            ])
             .max()
             .unwrap_or(0)
             .min(32);
@@ -326,6 +373,14 @@ impl ComparePicker {
                         Span::styled("  ", style(t.ui.text_primary)),
                         Span::styled(pad(label, name_width), style(t.ui.text_primary)),
                         Span::styled(format!("  {}", detail), style(t.ui.text_muted)),
+                    ],
+                    Row::WithUncommitted => vec![
+                        Span::styled("  ", style(t.ui.text_primary)),
+                        Span::styled(
+                            pad(&self.with_uncommitted_label, name_width),
+                            style(t.ui.text_primary),
+                        ),
+                        Span::styled("  base → working tree", style(t.ui.text_muted)),
                     ],
                     Row::Branch(i) => {
                         let branch = &self.branches[*i];
@@ -444,6 +499,7 @@ mod tests {
             labels(&picker(true)),
             [
                 "Uncommitted changes",
+                "feature + uncommitted",
                 "Staged changes",
                 "Unstaged changes",
                 "feature",
@@ -454,8 +510,27 @@ mod tests {
             ]
         );
         assert_eq!(
-            labels(&picker(false))[..2],
-            ["Uncommitted changes", "feature"]
+            labels(&picker(false))[..3],
+            ["Uncommitted changes", "feature + uncommitted", "feature"]
+        );
+        let no_branches = ComparePicker::with_branches(Vec::new(), None, true, 0);
+        assert_eq!(
+            labels(&no_branches),
+            ["Uncommitted changes", "Staged changes", "Unstaged changes"]
+        );
+    }
+
+    #[test]
+    fn branch_with_uncommitted_asks_for_a_base() {
+        let mut picker = picker(true);
+        press(&mut picker, KeyCode::Down);
+        assert!(press(&mut picker, KeyCode::Enter).is_none());
+        assert_eq!(labels(&picker), ["main", "spike", "origin/feature"]);
+        assert_eq!(
+            picked(press(&mut picker, KeyCode::Enter)),
+            Comparison::BranchWithUncommitted {
+                base: "main".to_string()
+            }
         );
     }
 
@@ -527,6 +602,17 @@ mod tests {
         ));
         Comparison::Unstaged.apply(&mut options);
         assert!(options.unstaged && options.reference.is_none());
+        Comparison::BranchWithUncommitted {
+            base: "main".to_string(),
+        }
+        .apply(&mut options);
+        assert!(!options.unstaged);
+        assert_eq!(
+            options.reference,
+            Some(CommitReference::MergeBaseToWorkingTree {
+                from: "main".to_string()
+            })
+        );
     }
 
     #[test]

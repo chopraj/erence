@@ -26,6 +26,24 @@ async fn main() {
     }
 }
 
+/// The committed changes since `from` plus the uncommitted changes, as one diff.
+fn diff_to_working_tree(
+    backend: &dyn vcs::VcsBackend,
+    from: &str,
+    label: String,
+) -> Result<GitEntity, LumenError> {
+    let range_diff = backend
+        .get_range_diff(from, backend.working_copy_parent_ref(), false)
+        .unwrap_or_default();
+    let wt_diff = backend.get_working_tree_diff(false).unwrap_or_default();
+    let combined = format!("{}{}", range_diff, wt_diff);
+    Ok(GitEntity::Diff(Diff::from_range_diff(
+        combined,
+        label,
+        "working tree".to_string(),
+    )?))
+}
+
 async fn run() -> Result<(), LumenError> {
     let cli = Cli::parse();
 
@@ -73,17 +91,12 @@ async fn run() -> Result<(), LumenError> {
                         GitEntity::Diff(Diff::from_range_diff(diff, from, to)?)
                     }
                     Some(CommitReference::RangeToWorkingTree { from }) => {
-                        let head_ref = backend.working_copy_parent_ref();
-                        let range_diff = backend
-                            .get_range_diff(&from, head_ref, false)
-                            .unwrap_or_default();
-                        let wt_diff = backend.get_working_tree_diff(false).unwrap_or_default();
-                        let combined = format!("{}{}", range_diff, wt_diff);
-                        GitEntity::Diff(Diff::from_range_diff(
-                            combined,
-                            from,
-                            "working tree".to_string(),
-                        )?)
+                        diff_to_working_tree(backend.as_ref(), &from, from.clone())?
+                    }
+                    Some(CommitReference::MergeBaseToWorkingTree { from }) => {
+                        let base = backend
+                            .get_merge_base(&from, backend.working_copy_parent_ref())?;
+                        diff_to_working_tree(backend.as_ref(), &base, from)?
                     }
                     None => {
                         // Default: show uncommitted diff

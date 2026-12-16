@@ -5,6 +5,7 @@ use tree_sitter::{Parser, Tree};
 
 use crate::command::diff::context::get_language_context;
 use crate::command::diff::diff_algo::{compute_side_by_side, count_added_removed, find_hunk_starts};
+use crate::command::diff::hide;
 use crate::command::diff::highlight::FileHighlighter;
 
 use crate::command::diff::search::SearchState;
@@ -143,6 +144,9 @@ pub struct TreeCache {
 
 pub struct AppState {
     pub file_diffs: Vec<FileDiff>,
+    /// Files that match the hide patterns. Empty while `show_hidden` is on.
+    pub hidden_files: Vec<FileDiff>,
+    pub show_hidden: bool,
     pub sidebar_items: Vec<SidebarItem>,
     pub sidebar_visible: Vec<usize>,
     pub collapsed_dirs: HashSet<String>,
@@ -237,6 +241,7 @@ fn compute_total_line_stats(file_diffs: &[FileDiff]) -> (usize, usize) {
 
 impl AppState {
     pub fn new(file_diffs: Vec<FileDiff>, focus_file: Option<&str>) -> Self {
+        let (file_diffs, hidden_files) = hide::partition(file_diffs);
         let sidebar_items = build_file_tree(&file_diffs);
         let collapsed_dirs = HashSet::new();
         let sidebar_visible = build_sidebar_visible_indices(&sidebar_items, &collapsed_dirs);
@@ -278,6 +283,8 @@ impl AppState {
 
         Self {
             file_diffs,
+            hidden_files,
+            show_hidden: false,
             sidebar_items,
             sidebar_visible,
             collapsed_dirs,
@@ -769,6 +776,14 @@ impl AppState {
     /// Reload file diffs, optionally unmarking changed files from viewed set.
     /// Preserves scroll position and current file when possible.
     pub fn reload(&mut self, file_diffs: Vec<FileDiff>, changed_files: Option<&HashSet<String>>) {
+        let file_diffs = if self.show_hidden {
+            self.hidden_files.clear();
+            file_diffs
+        } else {
+            let (shown, hidden) = hide::partition(file_diffs);
+            self.hidden_files = hidden;
+            shown
+        };
         // Store current state to preserve
         let old_filename = self
             .file_diffs
@@ -837,6 +852,14 @@ impl AppState {
             self.scroll = old_scroll.min(max_scroll as u16);
             self.h_scroll = old_h_scroll;
         }
+    }
+
+    /// Shows or hides the files that match the hide patterns.
+    pub fn toggle_hidden(&mut self) {
+        self.show_hidden = !self.show_hidden;
+        let mut all = self.file_diffs.clone();
+        all.append(&mut self.hidden_files);
+        self.reload(all, None);
     }
 
     pub fn select_file(&mut self, file_index: usize) {

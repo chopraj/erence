@@ -9,6 +9,9 @@ pub enum CommitReference {
     /// Range from a ref to the working tree (uncommitted changes included).
     /// Parsed from `<from>..-`.
     RangeToWorkingTree { from: String },
+    /// From the merge base of `from` and HEAD to the working tree: the
+    /// current branch's commits and its uncommitted changes. Parsed from `<from>...-`.
+    MergeBaseToWorkingTree { from: String },
 }
 
 #[derive(Debug, Error)]
@@ -28,6 +31,13 @@ impl FromStr for CommitReference {
         // Handle the ... and .. cases
         if let Some((from, to)) = s.split_once("...") {
             let from = if from.is_empty() { "HEAD" } else { from };
+
+            if to == "-" {
+                return Ok(CommitReference::MergeBaseToWorkingTree {
+                    from: from.to_string(),
+                });
+            }
+
             let to = if to.is_empty() { "HEAD" } else { to };
 
             Ok(CommitReference::TripleDots {
@@ -70,6 +80,16 @@ mod tests {
         assert_eq!(
             "HEAD".parse::<CommitReference>().unwrap(),
             CommitReference::Single("HEAD".to_string())
+        );
+    }
+
+    #[test]
+    fn test_merge_base_to_working_tree() {
+        assert_eq!(
+            "main...-".parse::<CommitReference>().unwrap(),
+            CommitReference::MergeBaseToWorkingTree {
+                from: "main".to_string(),
+            }
         );
     }
 

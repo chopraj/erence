@@ -55,6 +55,7 @@ pub enum Action {
     OpenInEditor,
     OpenInBrowser,
     Compare,
+    ToggleHidden,
     Help,
 }
 
@@ -102,6 +103,7 @@ const ACTIONS: &[(Action, &str, &[&str])] = &[
     (Action::OpenInEditor, "open_in_editor", &["e"]),
     (Action::OpenInBrowser, "open_in_browser", &["o"]),
     (Action::Compare, "compare", &["b"]),
+    (Action::ToggleHidden, "toggle_hidden", &["H"]),
     (Action::Help, "help", &["?"]),
 ];
 
@@ -462,6 +464,7 @@ impl Keymap {
                     row(&[HalfPageDown, HalfPageUp], "Scroll half page down / up"),
                     row(&[FilePicker], "Open file picker"),
                     row(&[Compare], "Choose what to compare"),
+                    row(&[ToggleHidden], "Show / hide noise files"),
                     row(&[Refresh], "Refresh diff / PR"),
                     row(&[OpenInEditor], "Edit file (at hunk line if focused)"),
                     row(&[OpenInBrowser], "Open file in browser (PR mode)"),
@@ -525,11 +528,7 @@ static KEYMAP: OnceCell<Keymap> = OnceCell::new();
 /// `$XDG_CONFIG_HOME/erence/keybindings.toml`, or
 /// `~/.config/erence/keybindings.toml` when `XDG_CONFIG_HOME` is not set.
 pub fn config_path() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|home| home.join(".config")))
-        .map(|dir| dir.join("erence").join("keybindings.toml"))
+    super::config_dir().map(|dir| dir.join("keybindings.toml"))
 }
 
 /// Loads the keybindings file, if there is one. Call once before the TUI

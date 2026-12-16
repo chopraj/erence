@@ -939,20 +939,16 @@ impl DiffLineStyle {
     }
 }
 
-pub fn render_empty_state(
-    frame: &mut Frame,
-    watching: bool,
-    comparison: &str,
-    compare_key: Option<&str>,
-) {
+pub fn render_empty_state(frame: &mut Frame, watching: bool, comparison: &str, hints: &[String]) {
     let watch_hint = if watching {
         " (watching for changes...)"
     } else {
         ""
     };
     let mut text = format!("No changes in {}.{}", comparison, watch_hint);
-    if let Some(key) = compare_key {
-        text.push_str(&format!("\n\nPress {} to choose what to compare.", key));
+    for hint in hints {
+        text.push_str("\n\n");
+        text.push_str(hint);
     }
     let msg = Paragraph::new(text)
         .block(Block::default().title(" Git Review ").borders(Borders::ALL));
@@ -1303,6 +1299,7 @@ pub fn render_diff(
     total_added: usize,
     total_removed: usize,
     editor: Option<&AnnotationEditor>,
+    hidden_count: usize,
 ) -> (usize, Vec<(usize, usize)>, Vec<(u64, Rect)>, Option<Rect>) {
     let area = frame.area();
     let t = theme::get();
@@ -1407,6 +1404,7 @@ pub fn render_diff(
                 focused_hunk: None,
                 search_state,
                 area_width: area.width,
+                hidden_count,
             },
         );
         return (0, Vec::new(), Vec::new(), None);
@@ -2410,6 +2408,7 @@ pub fn render_diff(
             focused_hunk,
             search_state,
             area_width: area.width,
+            hidden_count,
         },
     );
 

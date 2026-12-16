@@ -20,6 +20,8 @@ pub struct FooterData<'a> {
     pub focused_hunk: Option<usize>,
     pub search_state: &'a SearchState,
     pub area_width: u16,
+    /// Files hidden by the hide patterns.
+    pub hidden_count: usize,
 }
 
 /// Truncates a file path by abbreviating directory names to their first character.
@@ -244,7 +246,14 @@ pub fn render_footer(frame: &mut Frame, footer_area: Rect, data: FooterData) {
                 ),
             ]
         } else {
-            vec![
+            let mut spans = Vec::new();
+            if data.hidden_count > 0 {
+                spans.push(Span::styled(
+                    format!(" {} show {} hidden ", key(Action::ToggleHidden), data.hidden_count),
+                    Style::default().fg(t.ui.text_muted).bg(bg),
+                ));
+            }
+            spans.extend([
                 Span::styled(
                     if let Some(idx) = data.focused_hunk {
                         format!(
@@ -274,7 +283,8 @@ pub fn render_footer(frame: &mut Frame, footer_area: Rect, data: FooterData) {
                     format!(" {} help ", key(Action::Help)),
                     Style::default().fg(t.ui.text_muted).bg(bg),
                 ),
-            ]
+            ]);
+            spans
         };
 
         let left_line = Line::from(left_spans);

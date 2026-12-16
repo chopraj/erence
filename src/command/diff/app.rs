@@ -312,6 +312,7 @@ fn diff_reference(options: &DiffOptions, pr_info: Option<&PrInfo>) -> Option<Str
             CommitReference::Range { from, to } => format!("{}..{}", from, to),
             CommitReference::TripleDots { from, to } => format!("{}...{}", from, to),
             CommitReference::RangeToWorkingTree { from } => format!("{}..-", from),
+            CommitReference::MergeBaseToWorkingTree { from } => format!("{}...-", from),
         })
     }
 }
@@ -326,6 +327,8 @@ fn comparison_label(
         "staged"
     } else if options.unstaged {
         "unstaged"
+    } else if let Some(CommitReference::MergeBaseToWorkingTree { from }) = &options.reference {
+        return format!("{}...{} + uncommitted", from, get_current_branch(backend));
     } else if let Some(reference) = diff_reference {
         return reference.to_string();
     } else {
@@ -445,13 +448,21 @@ fn run_app_internal(
 
         let comparison = comparison_label(&options, state.diff_reference.as_deref(), backend);
         if state.file_diffs.is_empty() {
-            let compare_key = if pr_info.is_none() && !state.stacked_mode {
-                keymap.primary_label(Action::Compare)
-            } else {
-                None
-            };
+            let mut hints = Vec::new();
+            if let (n @ 1.., Some(key)) = (
+                state.hidden_files.len(),
+                keymap.primary_label(Action::ToggleHidden),
+            ) {
+                let (noun, pronoun) = if n == 1 { ("file is", "it") } else { ("files are", "them") };
+                hints.push(format!("{} {} hidden. Press {} to show {}.", n, noun, key, pronoun));
+            }
+            if pr_info.is_none() && !state.stacked_mode {
+                if let Some(key) = keymap.primary_label(Action::Compare) {
+                    hints.push(format!("Press {} to choose what to compare.", key));
+                }
+            }
             terminal.draw(|frame| {
-                render_empty_state(frame, state.watching, &comparison, compare_key.as_deref());
+                render_empty_state(frame, state.watching, &comparison, &hints);
                 if let Some(ref modal) = active_modal {
                     modal.render(frame);
                 }
@@ -522,6 +533,7 @@ fn run_app_internal(
                     state.total_added,
                     state.total_removed,
                     annotation_editor.as_ref(),
+                    state.hidden_files.len(),
                 );
                 row_offset.set(offset);
                 *rects_cell.borrow_mut() = rects;
@@ -1896,6 +1908,9 @@ fn run_app_internal(
                         }
                         Some(Action::Refresh) => {
                             state.needs_reload = true;
+                        }
+                        Some(Action::ToggleHidden) => {
+                            state.toggle_hidden();
                         }
                         Some(Action::Compare) => {
                             active_modal = Some(if pr_info.is_some() || state.stacked_mode {

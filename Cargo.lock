@@ -765,6 +765,7 @@ dependencies = [
  "futures",
  "genai",
  "git2",
+ "ignore",
  "indoc",
  "inquire",
  "jj-lib",

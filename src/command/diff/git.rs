@@ -74,6 +74,17 @@ impl DiffRefs {
             Some(CommitReference::RangeToWorkingTree { from }) => {
                 DiffRefs::RangeToWorkingTree { from: from.clone() }
             }
+            Some(CommitReference::MergeBaseToWorkingTree { from }) => {
+                let head = backend.working_copy_parent_ref();
+                let merge_base = backend.get_merge_base(from, head).unwrap_or_else(|e| {
+                    eprintln!(
+                        "Warning: failed to find merge-base for {}...{}: {}. Using '{}' as base.",
+                        from, head, e, from
+                    );
+                    from.clone()
+                });
+                DiffRefs::RangeToWorkingTree { from: merge_base }
+            }
         }
     }
 }
@@ -696,6 +707,68 @@ mod tests {
 
         let _ = std::env::set_current_dir(&original);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_load_file_diffs_merge_base_to_working_tree() {
+        let _lock = crate::vcs::test_utils::cwd_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = make_temp_dir("git-diff-merge-base-to-wt");
+        let original = std::env::current_dir().expect("get cwd");
+
+        git(&dir, &["init"]);
+        git(&dir, &["config", "user.email", "test@example.com"]);
+        git(&dir, &["config", "user.name", "Test User"]);
+        fs::write(dir.join("base.txt"), "base\n").expect("write base");
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-m", "base"]);
+
+        // `trunk` moves on after the fork point, without the working tree.
+        let repo = git2::Repository::open(&dir).expect("open repo");
+        let fork_point = repo.head().unwrap().peel_to_commit().unwrap();
+        let mut tree = repo.treebuilder(Some(&fork_point.tree().unwrap())).unwrap();
+        let blob = repo.blob(b"trunk moved\n").unwrap();
+        tree.insert("base.txt", blob, 0o100644).unwrap();
+        let tree = repo.find_tree(tree.write().unwrap()).unwrap();
+        let sig = git2::Signature::now("Test User", "test@example.com").unwrap();
+        repo.commit(Some("refs/heads/trunk"), &sig, &sig, "trunk moves", &tree, &[&fork_point])
+            .unwrap();
+
+        // The current branch commits one file and leaves one uncommitted.
+        fs::write(dir.join("feature.txt"), "feature\n").expect("write feature");
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-m", "feature"]);
+        fs::write(dir.join("wip.txt"), "wip\n").expect("write wip");
+
+        std::env::set_current_dir(&dir).expect("set cwd");
+        let backend = crate::vcs::GitBackend::from_cwd().expect("should open repo");
+        let options = super::super::DiffOptions {
+            staged: false,
+            unstaged: false,
+            pick: false,
+            reference: Some(
+                crate::commit_reference::CommitReference::MergeBaseToWorkingTree {
+                    from: "trunk".to_string(),
+                },
+            ),
+            pr: None,
+            detect_pr: false,
+            file: None,
+            watch: false,
+            theme: None,
+            stacked: false,
+            focus: None,
+            origin: None,
+            wrap: false,
+        };
+        let diffs = load_file_diffs(&options, &backend);
+        std::env::set_current_dir(&original).expect("restore cwd");
+
+        let mut filenames: Vec<&str> = diffs.iter().map(|d| d.filename.as_str()).collect();
+        filenames.sort();
+        // base.txt changed only on trunk, so it is not part of this branch's work.
+        assert_eq!(filenames, ["feature.txt", "wip.txt"]);
     }
 
     #[test]

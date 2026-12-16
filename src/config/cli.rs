@@ -76,7 +76,7 @@ impl FromStr for ProviderType {
 pub enum Commands {
     /// Explain the changes in a commit, or the current diff (default). Use --list to select commit interactively
     Explain {
-        /// Commit reference: SHA, HEAD, HEAD~3..HEAD, main..feature, main...feature, main..- (range + working tree)
+        /// Commit reference: SHA, HEAD, HEAD~3..HEAD, main..feature, main...feature, main..- (range + working tree), main...- (merge base + working tree)
         #[arg(value_parser = clap::value_parser!(CommitReference))]
         reference: Option<CommitReference>,
 
@@ -107,7 +107,8 @@ pub enum Commands {
     },
     /// Launch interactive side-by-side diff viewer
     Diff {
-        /// Commit reference: SHA, HEAD, HEAD~3..HEAD, main..feature, main...feature
+        /// Commit reference: SHA, HEAD, HEAD~3..HEAD, main..feature, main...feature,
+        /// main...- (this branch + uncommitted changes since it left main)
         /// Can also be a PR number or URL (e.g., 123 or https://github.com/owner/repo/pull/123)
         #[arg(value_parser = clap::value_parser!(CommitReference))]
         reference: Option<CommitReference>,

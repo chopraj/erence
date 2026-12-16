@@ -6,6 +6,7 @@ mod coordinates;
 mod diff_algo;
 pub mod git;
 mod global_search;
+mod hide;
 pub mod highlight;
 pub(crate) mod keymap;
 mod render;
@@ -344,8 +345,17 @@ fn detect_current_branch_pr() -> Result<String, String> {
     Ok(number)
 }
 
+/// erence's config folder: `$XDG_CONFIG_HOME/erence`, else `~/.config/erence`.
+pub(crate) fn config_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".config")))
+        .map(|dir| dir.join("erence"))
+}
+
 pub fn run_diff_ui(mut options: DiffOptions, backend: &dyn VcsBackend) -> io::Result<()> {
-    if let Err(e) = keymap::init() {
+    if let Err(e) = keymap::init().and_then(|_| hide::init()) {
         eprintln!("\x1b[91merror:\x1b[0m {}", e);
         process::exit(1);
     }
@@ -438,7 +448,9 @@ pub fn run_diff_ui(mut options: DiffOptions, backend: &dyn VcsBackend) -> io::Re
                         .unwrap_or_else(|_| from.clone());
                     (merge_base, to.clone())
                 }
-                CommitReference::Single(_) | CommitReference::RangeToWorkingTree { .. } => {
+                CommitReference::Single(_)
+                | CommitReference::RangeToWorkingTree { .. }
+                | CommitReference::MergeBaseToWorkingTree { .. } => {
                     eprintln!(
                         "\x1b[91merror:\x1b[0m --stacked requires a range (e.g., main..feature)"
                     );

@@ -38,6 +38,7 @@ impl FileStatus {
     }
 }
 
+#[derive(Clone)]
 pub struct FileDiff {
     pub filename: String,
     pub old_content: String,

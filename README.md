@@ -4,7 +4,7 @@
 
 A fast terminal diff viewer and code review TUI, written in Rust.
 
-> **erence** is a fork of [lumen](https://github.com/jnsahaj/lumen). It installs as `erence` (for example `erence diff`), so it can sit next to an upstream `lumen` install. It adds [custom keybindings](#custom-keybindings), a [compare picker](#compare-picker), and `--staged`/`--unstaged` views. Install it with `cargo install --path .`.
+> **erence** is a fork of [lumen](https://github.com/jnsahaj/lumen). It installs as `erence` (for example `erence diff`), so it can sit next to an upstream `lumen` install. It adds [custom keybindings](#custom-keybindings), a [compare picker](#compare-picker), `--staged`/`--unstaged` views, a [branch + uncommitted](#compare-picker) view (`main...-`), and [hidden noise files](#hide-noise-files). Install it with `cargo install --path .`.
 
 [![Crates.io Total Downloads](https://img.shields.io/crates/d/lumen?label=downloads%20%40crates.io)](https://crates.io/crates/lumen)
 [![GitHub Releases](https://img.shields.io/github/downloads/jnsahaj/lumen/total?label=dowloads%20%40releases)](https://github.com/jnsahaj/lumen/releases)
@@ -90,6 +90,9 @@ lumen diff HEAD~1
 # View changes between branches
 lumen diff main..feature/A
 
+# View this branch's commits plus uncommitted changes, since it left main
+lumen diff main...-
+
 # View changes in a GitHub Pull Request
 lumen diff --pr 123 # (--pr is optional)
 lumen diff https://github.com/owner/repo/pull/123
@@ -121,11 +124,30 @@ commit references, PR modes, or `--stacked`. Both support `--file` and `--watch`
 Press `b` in the viewer (or start with `--pick`) to choose what to compare. Type to filter the list.
 
 - **Uncommitted changes**, **Staged changes** and **Unstaged changes** switch the view at once.
+- **`<branch> + uncommitted`** asks for a base next, then shows all your work since the branch left the base: its commits and the uncommitted changes. This is `lumen diff main...-` on the command line.
 - A **branch** asks for a base next. The default branch (`origin/HEAD`, `main` or `master`) comes first. The viewer then shows `base...branch`: the changes on the branch since it left the base.
 - Branches are listed newest first: local branches, then remote branches. A remote branch at the same commit as its local branch is hidden.
 - `esc` goes back one step, then closes the picker.
 
-The footer always shows what you compare, for example `feature · unstaged` or `main...feature`. The picker does not work in PR or stacked mode.
+The footer always shows what you compare, for example `feature · unstaged`, `main...feature` or `main...feature + uncommitted`. The picker does not work in PR or stacked mode.
+
+#### Hide noise files
+
+erence hides lockfiles from the diff. The footer shows how many files it hides. Press `H` to show or hide them.
+
+To set your own list, put `hide` in `~/.config/erence/config.toml` (or `$XDG_CONFIG_HOME/erence/config.toml`). The patterns use .gitignore rules, and your list replaces the default list:
+
+```toml
+[diff]
+hide = [
+  "*.lock", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "bun.lockb", "go.sum", # the defaults
+  "generated/",     # a folder with this name, at any depth
+  "/docs/*.md",     # a leading / matches from the repo root only
+  "!keep.lock",     # ! shows a file again
+]
+```
+
+Set `hide = []` to show all files.
 
 #### Stacked Diff Mode
 
@@ -199,6 +221,7 @@ Annotated lines display a `▍` gutter indicator. Use `I` to view, edit, delete,
 - `I`: View all annotations
 - `ctrl+h/l`: Previous/next commit (stacked mode)
 - `b`: Choose what to compare
+- `H`: Show / hide noise files
 - `?`: Show all keybindings
 
 #### Custom keybindings
@@ -262,6 +285,7 @@ send_annotations = "s"
 open_in_editor = "e"
 open_in_browser = "o"            # PR mode
 compare = "b"
+toggle_hidden = "H"
 help = "?"
 ```
 
