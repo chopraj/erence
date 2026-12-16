@@ -1,5 +1,6 @@
 mod annotation;
 mod app;
+mod checkpoint;
 mod compare;
 mod context;
 mod coordinates;

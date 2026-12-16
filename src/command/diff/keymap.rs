@@ -47,6 +47,9 @@ pub enum Action {
     Search,
     GlobalSearch,
     ToggleWatch,
+    Checkpoint,
+    ToggleCheckpoint,
+    ClearCheckpoint,
     Refresh,
     Copy,
     Annotate,
@@ -95,6 +98,9 @@ const ACTIONS: &[(Action, &str, &[&str])] = &[
     (Action::Search, "search", &["/"]),
     (Action::GlobalSearch, "global_search", &["ctrl+f"]),
     (Action::ToggleWatch, "toggle_watch", &["w"]),
+    (Action::Checkpoint, "checkpoint", &["C"]),
+    (Action::ToggleCheckpoint, "toggle_checkpoint", &["v"]),
+    (Action::ClearCheckpoint, "clear_checkpoint", &["V"]),
     (Action::Refresh, "refresh", &["r"]),
     (Action::Copy, "copy", &["y"]),
     (Action::Annotate, "annotate", &["i"]),
@@ -434,7 +440,7 @@ impl Keymap {
         self.sequences(action).next().map(sequence_label)
     }
 
-    fn label(&self, action: Action) -> String {
+    pub(super) fn label(&self, action: Action) -> String {
         let labels: Vec<String> = self.sequences(action).map(sequence_label).collect();
         if labels.is_empty() {
             "unbound".to_string()
@@ -443,7 +449,7 @@ impl Keymap {
         }
     }
 
-    pub fn help_sections(&self) -> Vec<KeyBindSection> {
+    pub fn help_sections(&self, checkpoint_active: bool) -> Vec<KeyBindSection> {
         use Action::*;
         let row = |actions: &[Action], description: &'static str| KeyBind {
             key: actions
@@ -465,6 +471,9 @@ impl Keymap {
                     row(&[FilePicker], "Open file picker"),
                     row(&[Compare], "Choose what to compare"),
                     row(&[ToggleHidden], "Show / hide noise files"),
+                    row(&[Checkpoint], "Set checkpoint"),
+                    row(&[ToggleCheckpoint], "Since checkpoint / all changes"),
+                    row(&[ClearCheckpoint], "Clear checkpoint"),
                     row(&[Refresh], "Refresh diff / PR"),
                     row(&[OpenInEditor], "Edit file (at hunk line if focused)"),
                     row(&[OpenInBrowser], "Open file in browser (PR mode)"),
@@ -491,7 +500,14 @@ impl Keymap {
                     row(&[PrevHunk, NextHunk], "Focus prev / next hunk"),
                     row(&[PageUp, PageDown], "Scroll by page"),
                     row(&[ToggleViewed], "Mark viewed & next file"),
-                    row(&[ToggleHunkViewed], "Mark hunk viewed & next hunk"),
+                    row(
+                        &[ToggleHunkViewed],
+                        if checkpoint_active {
+                            "Mark file viewed since checkpoint"
+                        } else {
+                            "Mark hunk viewed & next hunk"
+                        },
+                    ),
                     row(&[ToggleNewFullscreen], "Toggle new panel fullscreen"),
                     row(&[ToggleOldFullscreen], "Toggle old panel fullscreen"),
                     row(&[ResetFullscreen], "Return to adaptive layout"),

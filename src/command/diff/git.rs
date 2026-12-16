@@ -592,6 +592,7 @@ mod tests {
             staged: true,
             unstaged: false,
             pick: false,
+            rex_overlay: false,
             no_resume: false,
             reference: None,
             pr: None,
@@ -670,6 +671,7 @@ mod tests {
             staged: false,
             unstaged: false,
             pick: false,
+            rex_overlay: false,
             no_resume: false,
             reference: None,
             pr: None,
@@ -749,6 +751,7 @@ mod tests {
             staged: false,
             unstaged: false,
             pick: false,
+            rex_overlay: false,
             no_resume: false,
             reference: Some(
                 crate::commit_reference::CommitReference::MergeBaseToWorkingTree {
@@ -807,6 +810,7 @@ mod tests {
             staged: false,
             unstaged: false,
             pick: false,
+            rex_overlay: false,
             no_resume: false,
             reference: Some(crate::commit_reference::CommitReference::RangeToWorkingTree {
                 from: "HEAD~1".to_string(),

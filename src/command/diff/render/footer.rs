@@ -153,7 +153,8 @@ pub fn render_footer(frame: &mut Frame, footer_area: Rect, data: FooterData) {
                 )
             } else {
                 format!(
-                    " {name}{viewed_indicator}  +{} -{}{watch_indicator}",
+                    " {}{name}{viewed_indicator}  +{} -{}{watch_indicator}",
+                    if data.commit_ref.starts_with("Since checkpoint") { "Δ " } else { "" },
                     data.line_stats_added, data.line_stats_removed
                 )
             };

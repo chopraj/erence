@@ -33,6 +33,7 @@ fn open_tui_writer() -> io::Result<Box<dyn Write + Send>> {
 }
 
 use super::annotation::{AnnotationEditor, AnnotationEditorResult};
+use super::checkpoint::Checkpoint;
 use super::compare::ComparePicker;
 use super::coordinates::{extract_selected_text, PanelLayout};
 use super::git::{
@@ -441,11 +442,12 @@ fn run_app_internal(
     let keymap = keymap::get();
     let mut pending_keys: Vec<Key> = Vec::new();
 
+    let mut checkpoint = Checkpoint::default();
     let mut last_size = None;
     let mut last_input: Option<Instant> = None;
     'main: loop {
         if last_input.is_some_and(|at| at.elapsed() >= Duration::from_secs(1)) {
-            if let Err(error) = review.save(&mut state) {
+            if let Err(error) = review.save(checkpoint.ordinary(&mut state)) {
                 state.set_notice(format!("Could not save review: {error}"));
             }
             last_input = None;
@@ -483,18 +485,25 @@ fn run_app_internal(
             let changed_files = pending_watch_event.take().map(|e| e.changed_files);
             let path = Review::path(&options, pr_info.as_ref(), backend);
             if path != review_path {
-                if let Err(error) = review.save(&mut state) {
+                if let Err(error) = review.save(checkpoint.ordinary(&mut state)) {
                     state.needs_reload = false;
                     state.set_notice(format!("Could not save review: {error}"));
                     continue;
                 }
+                checkpoint.reset(&mut state);
                 review_path = path;
                 state.reload(file_diffs, None);
                 review = Review::open(review_path.clone(), &mut state);
                 review.restore(&mut state, None);
                 last_size = None;
             } else {
-                state.reload(file_diffs, changed_files.as_ref());
+                checkpoint.reload(
+                    &mut state,
+                    file_diffs,
+                    changed_files.as_ref(),
+                    &options,
+                    backend,
+                );
             }
 
             // Re-sync viewed files from GitHub in PR mode
@@ -512,9 +521,28 @@ fn run_app_internal(
             clamp_sidebar_h_scroll(&mut state, size.width);
             last_size = Some(dimensions);
         }
+        let supports_checkpoint = pr_info.is_none()
+            && !state.stacked_mode
+            && matches!(
+                options.reference,
+                None | Some(
+                    CommitReference::RangeToWorkingTree { .. }
+                        | CommitReference::MergeBaseToWorkingTree { .. }
+                )
+            );
         let comparison = comparison_label(&options, state.diff_reference.as_deref(), backend);
+        let checkpoint_label = checkpoint.active().then(|| {
+            keymap.primary_label(Action::ToggleCheckpoint).map_or_else(
+                || "Since checkpoint".to_owned(),
+                |key| format!("Since checkpoint · {key} all"),
+            )
+        });
+        let commit_ref = checkpoint_label.as_deref().unwrap_or(&comparison);
         if state.file_diffs.is_empty() {
             let mut hints = Vec::new();
+            if let Some(notice) = state.notice() {
+                hints.push(notice.to_string());
+            }
             if let (n @ 1.., Some(key)) = (
                 state.hidden_files.len(),
                 keymap.primary_label(Action::ToggleHidden),
@@ -528,7 +556,7 @@ fn run_app_internal(
                 }
             }
             terminal.draw(|frame| {
-                render_empty_state(frame, state.watching, &comparison, &hints);
+                render_empty_state(frame, state.watching, commit_ref, &hints);
                 if let Some(ref modal) = active_modal {
                     modal.render(frame);
                 }
@@ -549,7 +577,6 @@ fn run_app_internal(
                 .viewed_hunks
                 .get(&diff.filename)
                 .unwrap_or(&empty_viewed_hunks);
-            let commit_ref = comparison.as_str();
             let row_offset = std::cell::Cell::new(0usize);
             let gaps_cell = std::cell::RefCell::new(Vec::new());
             let rects_cell = std::cell::RefCell::new(Vec::new());
@@ -720,6 +747,22 @@ fn run_app_internal(
             };
 
             match current_event {
+                // Rex sends explicit focus reports when it minimizes or raises
+                // this overlay. Do not enable focus reporting on ordinary panes.
+                Event::FocusLost if options.rex_overlay && supports_checkpoint => {
+                    if !checkpoint.manual() && annotation_editor.is_none() && active_modal.is_none() {
+                        checkpoint.capture(&mut state, backend, false);
+                    }
+                    checkpoint.away = true;
+                }
+                Event::FocusGained if options.rex_overlay && checkpoint.away => {
+                    checkpoint.away = false;
+                    if checkpoint.available() && annotation_editor.is_none() && active_modal.is_none() {
+                        checkpoint.show(&mut state);
+                    } else {
+                        state.needs_reload = true;
+                    }
+                }
                 Event::Key(key)
                     if key.kind == KeyEventKind::Press && state.search_state.is_active() =>
                 {
@@ -981,13 +1024,14 @@ fn run_app_internal(
                                     active_modal = None;
                                 }
                                 ModalResult::Compare(comparison) => {
-                                    if let Err(error) = review.save(&mut state) {
+                                    if let Err(error) = review.save(checkpoint.ordinary(&mut state)) {
                                         active_modal = Some(Modal::info(
                                             "Could not save review",
                                             error.to_string(),
                                         ));
                                         continue;
                                     }
+                                    checkpoint.reset(&mut state);
                                     comparison.apply(&mut options);
                                     let mut next =
                                         AppState::new(load_file_diffs(&options, backend), None);
@@ -1417,6 +1461,13 @@ fn run_app_internal(
                             }
                             _ => true,
                         });
+                    // In a checkpoint, mark the file's changes as a unit.
+                    let action = match action {
+                        Some(Action::ToggleHunkViewed) if checkpoint.active() => {
+                            Some(Action::ToggleViewed)
+                        }
+                        other => other,
+                    };
                     match action {
                         Some(Action::Cancel) => {
                             // Clear the selection first, then the search.
@@ -2010,11 +2061,38 @@ fn run_app_internal(
                                 ));
                             }
                         }
+                        Some(Action::Checkpoint) => {
+                            if supports_checkpoint {
+                                checkpoint.leave(&mut state);
+                                state.reload(load_file_diffs(&options, backend), None);
+                                checkpoint.capture(&mut state, backend, true);
+                                let toggle = keymap.label(Action::ToggleCheckpoint);
+                                state.set_notice(format!("Checkpoint set · {toggle} changes"));
+                            } else {
+                                state.set_notice("Checkpoints require a local working tree or index");
+                            }
+                        }
+                        Some(Action::ToggleCheckpoint) => {
+                            if checkpoint.active() {
+                                checkpoint.leave(&mut state);
+                                state.needs_reload = true;
+                            } else if checkpoint.available() {
+                                checkpoint.show(&mut state);
+                            } else {
+                                let key = keymap.label(Action::Checkpoint);
+                                state.set_notice(format!("Press {key} to set a checkpoint first"));
+                            }
+                        }
+                        Some(Action::ClearCheckpoint) => {
+                            checkpoint.reset(&mut state);
+                            state.set_notice("Checkpoint cleared");
+                        }
                         Some(Action::Refresh) => {
                             state.needs_reload = true;
                         }
                         Some(Action::ToggleHidden) => {
                             state.toggle_hidden();
+                            checkpoint.check_delta_comments(&mut state);
                         }
                         Some(Action::Compare) => {
                             active_modal = Some(if pr_info.is_some() || state.stacked_mode {
@@ -2167,8 +2245,10 @@ fn run_app_internal(
                             }
                         }
                         Some(Action::Help) => {
-                            active_modal =
-                                Some(Modal::keybindings("Keybindings", keymap.help_sections()));
+                            active_modal = Some(Modal::keybindings(
+                                "Keybindings",
+                                keymap.help_sections(checkpoint.active()),
+                            ));
                         }
                         None => {}
                     }
@@ -2186,7 +2266,7 @@ fn run_app_internal(
     )?;
     disable_raw_mode()?;
 
-    if let Err(error) = review.save(&mut state) {
+    if let Err(error) = review.save(checkpoint.ordinary(&mut state)) {
         eprintln!("Could not save review: {error}");
     }
     Ok(())

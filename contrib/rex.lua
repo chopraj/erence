@@ -27,6 +27,8 @@ local function review_root(id)
   error("Open a Git or Jujutsu repository to review it", 0)
 end
 
+-- A resumed program can return to a shell on quit. Never send focus
+-- reports to that shell or to an editor running inside the viewer.
 local function viewer_running(id)
   local info = rex.block.call("com.superlogical.terminal", "process", { block_id = id })
   return info and info.foreground and info.foreground.name == "erence"
@@ -64,7 +66,7 @@ local function erence_review(ctx, dock)
         flavor = "com.superlogical.terminal.shell", label = label,
         options = {
           cwd = root,
-          command = { erence_bin, "diff", "--watch" },
+          command = { erence_bin, "diff", "--watch", "--rex-overlay" },
         },
       }}
       local created
@@ -95,6 +97,11 @@ local function erence_review(ctx, dock)
   local function focus()
     assert(rex.session.focus_block{ block_id = review.id })
   end
+  -- Send focus reports to the viewer only. No shell command is typed.
+  local function report(code)
+    assert(rex.block.call("com.superlogical.terminal", "write",
+      { block_id = review.id, data = "\27[" .. code }))
+  end
   if dock and floating then
     if not anchor then error("Open another pane to dock beside", 0) end
     assert(rex.session.move_block{
@@ -102,6 +109,7 @@ local function erence_review(ctx, dock)
       direction = "horizontal", ratio = 0.50,
     })
     focus()
+    report("I")
   elseif dock and current == review.id then
     assert(rex.session.float_block{ block_id = review.id, bounds = review_bounds })
     focus()
@@ -113,12 +121,14 @@ local function erence_review(ctx, dock)
       local moved = assert(rex.session.float_block{ block_id = review.id, bounds = review_bounds })
       review.layer.layer_id = moved.layer_id
     end
+    report("O")
     assert(rex.session.set_layer_state{ layer_id = review.layer.layer_id, state = "minimized" })
     if anchor then assert(rex.session.focus_block{ block_id = anchor }) end
   else
     assert(rex.session.set_layer_state{
       layer_id = review.layer.layer_id, state = "normal", focus = true,
     })
+    report("I")
   end
 end
 

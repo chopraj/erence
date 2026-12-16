@@ -772,11 +772,21 @@ impl AppState {
     }
 
     pub(super) fn check_annotations(&mut self) {
+        self.check_annotations_against(None);
+    }
+
+    // A checkpoint omits unchanged files. Their comments still belong to
+    // the full review, so validate those against the original comparison.
+    pub(super) fn check_annotations_against(&mut self, full: Option<&AppState>) {
         for note in &mut self.annotations {
             let file = self
                 .file_diffs
                 .iter()
                 .chain(&self.hidden_files)
+                .chain(
+                    full.into_iter()
+                        .flat_map(|s| s.file_diffs.iter().chain(&s.hidden_files)),
+                )
                 .find(|file| file.filename == note.filename);
             note.outdated = match file {
                 None => true,

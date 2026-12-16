@@ -6,7 +6,7 @@ A fast terminal diff viewer and code review TUI, written in Rust.
 
 Review changes in Git or Jujutsu, compare branches, and annotate lines, hunks, or whole files. In a GitHub pull request, you can sync viewed files with GitHub.
 
-In [Rex](#reviewing-in-rex), press `Ctrl+B` then `d` to pop up the diff. Press the shortcut again to hide it.
+In [Rex](#reviewing-in-rex), press `Ctrl+B` then `d` to pop up the diff. Hide it, make another edit and bring it back to see just the new changes.
 
 ## Installation
 
@@ -101,6 +101,21 @@ Add [contrib/rex.lua](contrib/rex.lua) once to `~/.config/rex/init.lua`, then ru
 | `q` | Quit the viewer. |
 
 Each worktree gets its own viewer within a Rex window. Hiding it keeps the process alive.
+
+### Changes since a checkpoint
+
+Hiding the Rex viewer with the shortcut takes an in-memory checkpoint. On return, erence compares the current files with what you last saw, including edits within files that were already dirty. If nothing changed, the full review stays visible.
+
+These keys also work in an ordinary terminal, for local working tree, staged and unstaged comparisons.
+
+| Keys | Action |
+| --- | --- |
+| `C` | Set or replace a manual checkpoint. It stays pinned across hides. |
+| `v` | Switch between changes since the checkpoint and the full review. |
+| `m` | Mark the file viewed in the checkpoint view. In the full review this marks a hunk. |
+| `V` | Clear the checkpoint and return to the full review. The next hide can set a new one. |
+
+Review comments are shared between views. Viewed marks and scroll positions are separate. Quitting or restarting restores the normal saved review and discards the temporary checkpoint and its file contents.
 
 ### Compare picker
 
@@ -256,6 +271,9 @@ file_picker = "ctrl+p"
 search = "/"
 global_search = "ctrl+f"
 toggle_watch = "w"
+checkpoint = "C"
+toggle_checkpoint = "v"
+clear_checkpoint = "V"
 refresh = "r"
 copy = "y"
 annotate = "i"

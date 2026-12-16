@@ -49,6 +49,10 @@ pub struct DiffOptions {
     #[arg(long, conflicts_with_all = ["staged", "reference", "pr", "detect_pr", "stacked"])]
     pub unstaged: bool,
 
+    /// Checkpoint on Rex overlay hide and show changes on return
+    #[arg(long, hide = true)]
+    pub rex_overlay: bool,
+
     /// Start a temporary review without reading or writing saved progress
     #[arg(long)]
     pub no_resume: bool,
