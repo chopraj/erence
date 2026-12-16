@@ -579,6 +579,7 @@ mod tests {
             staged: true,
             unstaged: false,
             pick: false,
+            no_resume: false,
             reference: None,
             pr: None,
             detect_pr: false,

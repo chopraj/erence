@@ -2,7 +2,7 @@
 
 A fast terminal diff viewer and code review TUI, written in Rust.
 
-> **erence** is a fork of [lumen](https://github.com/jnsahaj/lumen). It installs as `erence` (for example `erence diff`), so it can sit next to an upstream `lumen` install. It adds [adaptive layouts](#adaptive-layout), [custom keybindings](#custom-keybindings), a [compare picker](#compare-picker), `--staged`/`--unstaged` views, a [branch + uncommitted](#compare-picker) view (`main...-`), and [hidden noise files](#hide-noise-files).
+> **erence** is a fork of [lumen](https://github.com/jnsahaj/lumen). It installs as `erence` (for example `erence diff`), so it can sit next to an upstream `lumen` install. It adds [adaptive layouts and review resume](#adaptive-layout-and-review-resume), [custom keybindings](#custom-keybindings), a [compare picker](#compare-picker), `--staged`/`--unstaged` views, a [branch + uncommitted](#compare-picker) view (`main...-`), and [hidden noise files](#hide-noise-files).
 
 Review changes in Git or Jujutsu, compare branches, and annotate lines, hunks, or whole files. In a GitHub pull request, you can sync viewed files with GitHub.
 
@@ -70,13 +70,21 @@ erence diff --wrap
 `--staged` and `--unstaged` are mutually exclusive and cannot be combined with
 commit references, PR modes, or `--stacked`. Both support `--file` and `--watch`.
 
-### Adaptive layout
+### Adaptive layout and review resume
 
 Run `erence diff` in a terminal pane. With at least 100 columns available for the diff, erence shows old and new code side by side. In a narrower pane it shows a unified diff, with removed lines marked `-` and additions marked `+`. Resize or zoom the pane to switch layouts while keeping your place.
 
 - Below 64 terminal columns the file sidebar hides automatically. Press `Tab` to set its visibility yourself.
 - Press `[` or `]` to see just the old or new version. Press `=` to return to the adaptive layout.
 - Added and deleted files use the full diff area at any width.
+
+Reopen the same comparison to resume your file, scroll position, focused hunk, saved comments, viewed files and hunks, and sidebar choice. In stacked mode erence remembers the active commit and keeps separate progress for each commit. GitHub remains the source of viewed files for PR reviews.
+
+Progress is separate for each worktree, branch, comparison and file filter. A PR is identified by its repository and number. Switching comparisons with `b` saves the previous review. Use `--focus path/to/file` to override the starting file, or `erence diff --no-resume` for a temporary session that leaves saved progress untouched.
+
+If a file changes, its viewed marks reset. Comments whose original lines changed are marked outdated in `I` and exported without a code snippet. Hiding files with `H` keeps their comments.
+
+Erence saves after a second of inactivity and on normal exit. It stores local JSON files under `$XDG_STATE_HOME/erence/reviews/v1/` (default `~/.local/state/erence/reviews/v1/`). They contain comment text, paths, positions and content hashes. No file bodies are saved. To clear all local reviews, close erence and remove that directory.
 
 ### Compare picker
 

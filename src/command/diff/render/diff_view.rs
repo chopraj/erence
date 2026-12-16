@@ -1451,7 +1451,8 @@ pub fn render_diff(
         let file_annotations: Vec<&Annotation> = annotations
             .iter()
             .filter(|a| {
-                a.filename == diff.filename
+                !a.outdated
+                    && a.filename == diff.filename
                     && matches!(a.target, AnnotationTarget::File)
             })
             .collect();
@@ -1460,7 +1461,8 @@ pub fn render_diff(
         let line_annotations: Vec<&Annotation> = annotations
             .iter()
             .filter(|a| {
-                a.filename == diff.filename
+                !a.outdated
+                    && a.filename == diff.filename
                     && matches!(a.target, AnnotationTarget::LineRange { .. })
             })
             .collect();
@@ -1630,7 +1632,8 @@ pub fn render_diff(
         let file_annotations: Vec<&Annotation> = annotations
             .iter()
             .filter(|a| {
-                a.filename == diff.filename
+                !a.outdated
+                    && a.filename == diff.filename
                     && matches!(a.target, AnnotationTarget::File)
             })
             .collect();
@@ -1639,7 +1642,8 @@ pub fn render_diff(
         let line_annotations: Vec<&Annotation> = annotations
             .iter()
             .filter(|a| {
-                a.filename == diff.filename
+                !a.outdated
+                    && a.filename == diff.filename
                     && matches!(a.target, AnnotationTarget::LineRange { .. })
             })
             .collect();
@@ -1855,7 +1859,8 @@ pub fn render_diff(
         let file_annotations: Vec<&Annotation> = annotations
             .iter()
             .filter(|a| {
-                a.filename == diff.filename
+                !a.outdated
+                    && a.filename == diff.filename
                     && matches!(a.target, AnnotationTarget::File)
             })
             .collect();
@@ -1864,7 +1869,8 @@ pub fn render_diff(
         let line_annotations: Vec<&Annotation> = annotations
             .iter()
             .filter(|a| {
-                a.filename == diff.filename
+                !a.outdated
+                    && a.filename == diff.filename
                     && matches!(a.target, AnnotationTarget::LineRange { .. })
             })
             .collect();

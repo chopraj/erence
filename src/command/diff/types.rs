@@ -116,7 +116,7 @@ pub enum FocusedPanel {
 }
 
 /// Which panel in the diff view has selection focus (old vs new)
-#[derive(Clone, Copy, PartialEq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Default, Debug, serde::Serialize, serde::Deserialize)]
 pub enum DiffPanelFocus {
     #[default]
     None,
@@ -261,7 +261,7 @@ impl DiffLayout {
 }
 
 /// A source position survives changes in how many terminal rows a hunk occupies.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct LineAnchor {
     pub panel: DiffPanelFocus,
     pub number: usize,

@@ -10,6 +10,7 @@ mod hide;
 pub mod highlight;
 pub(crate) mod keymap;
 mod render;
+mod review;
 mod search;
 mod state;
 mod sticky_lines;

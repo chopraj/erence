@@ -55,13 +55,11 @@ futures = { version = "0.3", optional = true }
 terminal-light = "1.8.0"
 toml = "1.2.3"
 ignore = "0.4.25"
+tempfile = "3"
 
 [features]
 default = ["jj"]
 jj = ["jj-lib", "chrono", "pollster", "futures", "tokio"]
-
-[dev-dependencies]
-tempfile = "3"
 
 [profile.release]
 lto = true

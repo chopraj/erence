@@ -33,7 +33,7 @@ pub enum Commands {
     Diff(DiffOptions),
 }
 
-#[derive(clap::Args)]
+#[derive(clap::Args, Default)]
 pub struct DiffOptions {
     /// Commit reference: SHA, HEAD, HEAD~3..HEAD, main..feature, main...feature,
     /// main...- (this branch + uncommitted changes since it left main)
@@ -48,6 +48,10 @@ pub struct DiffOptions {
     /// Show only unstaged tracked changes (index vs working tree; Git only)
     #[arg(long, conflicts_with_all = ["staged", "reference", "pr", "detect_pr", "stacked"])]
     pub unstaged: bool,
+
+    /// Start a temporary review without reading or writing saved progress
+    #[arg(long)]
+    pub no_resume: bool,
 
     /// Open the compare picker at start, to choose a branch or staged/unstaged changes
     #[arg(long, conflicts_with_all = ["pr", "detect_pr", "stacked"])]

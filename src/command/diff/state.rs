@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime};
 
+use sha2::{Digest, Sha256};
 use tree_sitter::{Parser, Tree};
 
 use crate::command::diff::context::get_language_context;
@@ -66,7 +67,7 @@ fn build_sidebar_visible_indices(
 }
 
 /// The target of an annotation: either a whole file or a specific line range on one panel.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum AnnotationTarget {
     /// Annotation applies to the whole file
     File,
@@ -82,13 +83,42 @@ pub enum AnnotationTarget {
 ///
 /// Annotations allow users to add notes to code changes during review.
 /// Each annotation is uniquely identified by its `id`.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Annotation {
     pub id: u64,
     pub filename: String,
     pub target: AnnotationTarget,
     pub content: String,
     pub created_at: SystemTime,
+    // Keep the comment even if the lines change. Never quote unrelated code.
+    source_hash: Option<[u8; 32]>,
+    #[serde(skip)]
+    pub outdated: bool,
+}
+
+impl AnnotationTarget {
+    fn source_hash(&self, file: &FileDiff) -> Option<[u8; 32]> {
+        let Self::LineRange {
+            panel,
+            start_line,
+            end_line,
+        } = *self
+        else {
+            return None;
+        };
+        let source = if panel == DiffPanelFocus::Old {
+            &file.old_content
+        } else {
+            &file.new_content
+        };
+        let mut hasher = Sha256::new();
+        let mut lines = source.lines().skip(start_line.checked_sub(1)?);
+        for _ in start_line..=end_line {
+            hasher.update(lines.next()?.as_bytes());
+            hasher.update(b"\n");
+        }
+        Some(hasher.finalize().into())
+    }
 }
 
 impl Annotation {
@@ -176,13 +206,12 @@ pub struct AppState {
     pub focused_hunk: Option<usize>,
     // Annotation fields
     pub annotations: Vec<Annotation>,
-    annotation_next_id: u64,
+    pub(super) annotation_next_id: u64,
     // Stacked mode fields
     pub stacked_mode: bool,
     pub stacked_commits: Vec<StackedCommitInfo>,
     pub current_commit_index: usize,
-    /// Tracks viewed files per commit SHA (commit SHA -> set of viewed filenames)
-    stacked_viewed_files: HashMap<String, HashSet<String>>,
+    pub(super) hidden_viewed: HashSet<String>,
     /// VCS backend name ("git" or "jj")
     pub vcs_name: &'static str,
     /// The commit reference used to open the diff (e.g., "HEAD~2..HEAD", "main..feature")
@@ -317,7 +346,7 @@ impl AppState {
             stacked_mode: false,
             stacked_commits: Vec::new(),
             current_commit_index: 0,
-            stacked_viewed_files: HashMap::new(),
+            hidden_viewed: HashSet::new(),
             vcs_name: "git", // Default, will be set by caller
             diff_reference: None,
             diff_panel_focus: DiffPanelFocus::default(),
@@ -742,59 +771,35 @@ impl AppState {
         }
     }
 
-    /// Save current viewed files for the current commit (stacked mode only)
-    pub fn save_stacked_viewed_files(&mut self) {
-        if !self.stacked_mode {
-            return;
-        }
-        if let Some(commit) = self.stacked_commits.get(self.current_commit_index) {
-            let viewed_filenames: HashSet<String> = self
-                .viewed_files
+    pub(super) fn check_annotations(&mut self) {
+        for note in &mut self.annotations {
+            let file = self
+                .file_diffs
                 .iter()
-                .filter_map(|&idx| self.file_diffs.get(idx).map(|f| f.filename.clone()))
-                .collect();
-            self.stacked_viewed_files
-                .insert(commit.commit_id.clone(), viewed_filenames);
-        }
-    }
-
-    /// Load viewed files for the current commit (stacked mode only)
-    pub fn load_stacked_viewed_files(&mut self) {
-        if !self.stacked_mode {
-            return;
-        }
-        if let Some(commit) = self.stacked_commits.get(self.current_commit_index) {
-            if let Some(viewed_filenames) = self.stacked_viewed_files.get(&commit.commit_id) {
-                self.viewed_files = self
-                    .file_diffs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, f)| viewed_filenames.contains(&f.filename))
-                    .map(|(i, _)| i)
-                    .collect();
-            } else {
-                self.viewed_files.clear();
-            }
+                .chain(&self.hidden_files)
+                .find(|file| file.filename == note.filename);
+            note.outdated = match file {
+                None => true,
+                Some(file) => note.target.source_hash(file) != note.source_hash,
+            };
         }
     }
 
     /// Reload file diffs, optionally unmarking changed files from viewed set.
     /// Preserves scroll position and current file when possible.
     pub fn reload(&mut self, file_diffs: Vec<FileDiff>, changed_files: Option<&HashSet<String>>) {
-        let file_diffs = if self.show_hidden {
-            self.hidden_files.clear();
-            file_diffs
-        } else {
-            let (shown, hidden) = hide::partition(file_diffs);
-            self.hidden_files = hidden;
-            shown
-        };
         // Store current state to preserve
         let old_filename = self
             .file_diffs
             .get(self.current_file)
             .map(|f| f.filename.clone());
         let old_scroll = self.scroll;
+        let previous = self
+            .file_diffs
+            .iter()
+            .chain(&self.hidden_files)
+            .map(|file| (file.filename.as_str(), file))
+            .collect::<HashMap<_, _>>();
         let old_h_scroll = self.h_scroll;
 
         // Convert viewed_files indices to filenames (to handle index changes after reload)
@@ -804,6 +809,18 @@ impl AppState {
             .filter_map(|&idx| self.file_diffs.get(idx).map(|f| f.filename.clone()))
             .collect();
 
+        viewed_filenames.extend(self.hidden_viewed.drain());
+        // Refreshes can also come from the index or a manual reload, without
+        // a per-path watcher event. Don't carry marks onto a different diff.
+        for file in &file_diffs {
+            if previous.get(file.filename.as_str()).is_some_and(|old| {
+                old.old_content != file.old_content || old.new_content != file.new_content
+            }) {
+                viewed_filenames.remove(&file.filename);
+                self.viewed_hunks.remove(&file.filename);
+            }
+        }
+
         // Remove changed files from viewed set
         if let Some(changed) = changed_files {
             for filename in changed {
@@ -812,16 +829,35 @@ impl AppState {
             }
         }
 
+        let file_diffs = if self.show_hidden {
+            self.hidden_files.clear();
+            file_diffs
+        } else {
+            let (shown, hidden) = hide::partition(file_diffs);
+            self.hidden_files = hidden;
+            shown
+        };
         self.file_diffs = file_diffs;
         let (total_added, total_removed) = compute_total_line_stats(&self.file_diffs);
         self.total_added = total_added;
         self.total_removed = total_removed;
         self.sidebar_items = build_file_tree(&self.file_diffs);
 
-        // Retain annotations whose file still exists
-        let filenames: HashSet<&str> = self.file_diffs.iter().map(|f| f.filename.as_str()).collect();
-        self.annotations.retain(|ann| filenames.contains(ann.filename.as_str()));
-        self.viewed_hunks.retain(|fname, _| filenames.contains(fname.as_str()));
+        self.check_annotations();
+        let filenames: HashSet<&str> = self
+            .file_diffs
+            .iter()
+            .chain(&self.hidden_files)
+            .map(|f| f.filename.as_str())
+            .collect();
+        self.viewed_hunks
+            .retain(|fname, _| filenames.contains(fname.as_str()));
+        self.hidden_viewed = self
+            .hidden_files
+            .iter()
+            .filter(|file| viewed_filenames.contains(&file.filename))
+            .map(|file| file.filename.clone())
+            .collect();
 
         // Convert viewed filenames back to indices in the new file_diffs
         self.viewed_files = self
@@ -862,8 +898,12 @@ impl AppState {
     /// Shows or hides the files that match the hide patterns.
     pub fn toggle_hidden(&mut self) {
         self.show_hidden = !self.show_hidden;
-        let mut all = self.file_diffs.clone();
-        all.append(&mut self.hidden_files);
+        let all = self
+            .file_diffs
+            .iter()
+            .chain(&self.hidden_files)
+            .cloned()
+            .collect();
         self.reload(all, None);
     }
 
@@ -903,8 +943,15 @@ impl AppState {
     pub fn add_annotation(&mut self, filename: String, target: AnnotationTarget, content: String, created_at: SystemTime) -> u64 {
         let id = self.annotation_next_id;
         self.annotation_next_id += 1;
+        let source_hash = self
+            .file_diffs
+            .iter()
+            .find(|f| f.filename == filename)
+            .and_then(|f| target.source_hash(f));
         self.annotations.push(Annotation {
             id,
+            source_hash,
+            outdated: false,
             filename,
             target,
             content,
@@ -941,6 +988,17 @@ impl AppState {
         let mut result = format!("# Review comments on {}\n", comparison);
         for ann in annotations {
             result.push('\n');
+            if ann.outdated {
+                result.push_str(&format!(
+                    "## {} {} (outdated, {} version)\n\n",
+                    ann.filename,
+                    ann.line_range_display(),
+                    ann.target_label()
+                ));
+                result.push_str(ann.content.trim_end());
+                result.push('\n');
+                continue;
+            }
             match &ann.target {
                 AnnotationTarget::File => {
                     result.push_str(&format!("## {} (whole file)\n\n", ann.filename));
@@ -974,8 +1032,16 @@ impl AppState {
     /// The lines `start..=end` of one side of a file, as a fenced code block.
     fn code_snippet(&self, filename: &str, old: bool, start: usize, end: usize) -> Option<String> {
         const MAX_LINES: usize = 30;
-        let diff = self.file_diffs.iter().find(|d| d.filename == filename)?;
-        let content = if old { &diff.old_content } else { &diff.new_content };
+        let diff = self
+            .file_diffs
+            .iter()
+            .chain(&self.hidden_files)
+            .find(|d| d.filename == filename)?;
+        let content = if old {
+            &diff.old_content
+        } else {
+            &diff.new_content
+        };
         let start = start.max(1);
         let lines: Vec<&str> = content
             .lines()

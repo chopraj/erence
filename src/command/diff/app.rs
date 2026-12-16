@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::io::{self, IsTerminal, Write};
 use std::sync::mpsc::TryRecvError;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::{
     event::{
@@ -44,6 +44,7 @@ use super::render::{
     render_diff, render_empty_state, truncate_path, FilePickerItem, Modal, ModalContent,
     ModalFileStatus, ModalResult,
 };
+use super::review::Review;
 use super::state::{adjust_scroll_for_hunk, adjust_scroll_to_line, AppState};
 use super::theme;
 use super::types::{
@@ -63,6 +64,7 @@ use crate::vcs::{StackedCommitInfo, VcsBackend};
 /// Returns true if navigation was successful.
 fn navigate_stacked_commit(
     state: &mut AppState,
+    review: &mut Review,
     new_index: usize,
     options: &DiffOptions,
     backend: &dyn VcsBackend,
@@ -70,12 +72,15 @@ fn navigate_stacked_commit(
     if new_index >= state.stacked_commits.len() {
         return false;
     }
-    state.save_stacked_viewed_files();
+    review.capture(state);
     state.current_commit_index = new_index;
     if let Some(commit) = state.stacked_commits.get(new_index) {
         let file_diffs = load_single_commit_diffs(&commit.commit_id, &options.file, backend);
         state.reload(file_diffs, None);
-        state.load_stacked_viewed_files();
+        if !state.file_diffs.is_empty() {
+            state.select_file(state.current_file);
+        }
+        review.restore(state, None);
         true
     } else {
         false
@@ -208,14 +213,18 @@ fn find_sbs_index_for_line(
 /// Format an annotation for display in the annotations list.
 fn format_annotation_preview(annotation: &super::state::Annotation) -> String {
     let preview = annotation.content.lines().next().unwrap_or("");
-    let preview = if preview.len() > 40 {
-        format!("{}...", &preview[..40])
+    let preview = if preview.chars().count() > 40 {
+        format!("{}...", preview.chars().take(40).collect::<String>())
     } else {
         preview.to_string()
     };
     let truncated_filename = truncate_path(&annotation.filename, 30);
     let line_display = annotation.line_range_display();
-    let label = annotation.target_label();
+    let label = if annotation.outdated {
+        "outdated"
+    } else {
+        annotation.target_label()
+    };
     if line_display.is_empty() {
         format!(
             "{} [{}] | {} | {}",
@@ -271,6 +280,10 @@ pub fn run_app_stacked(
 fn sync_viewed_files_from_github(pr_info: &PrInfo, state: &mut AppState) {
     if let Ok(viewed_paths) = fetch_viewed_files(pr_info) {
         state.viewed_files.clear();
+        state.hidden_viewed = state.hidden_files.iter()
+            .filter(|file| viewed_paths.contains(&file.filename))
+            .map(|file| file.filename.clone())
+            .collect();
         for (idx, diff) in state.file_diffs.iter().enumerate() {
             if viewed_paths.contains(&diff.filename) {
                 state.viewed_files.insert(idx);
@@ -365,6 +378,20 @@ fn run_app_internal(
         state.init_stacked_mode(commits);
     }
 
+    let mut review_path = Review::path(&options, pr_info.as_ref(), backend);
+    let mut review = Review::open(review_path.clone(), &mut state);
+    if let Some(index) = review.active_commit(&state) {
+        if index != state.current_commit_index {
+            state.current_commit_index = index;
+            let id = &state.stacked_commits[index].commit_id;
+            state.reload(load_single_commit_diffs(id, &options.file, backend), None);
+        }
+    }
+    if let Ok((width, _)) = crossterm::terminal::size() {
+        state.adapt_layout(width);
+    }
+    review.restore(&mut state, options.focus.as_deref());
+
     // Load viewed files from GitHub on startup in PR mode (before TUI starts)
     if let Some(ref pr) = pr_info {
         let mut spinner = Spinner::new(
@@ -415,7 +442,14 @@ fn run_app_internal(
     let mut pending_keys: Vec<Key> = Vec::new();
 
     let mut last_size = None;
+    let mut last_input: Option<Instant> = None;
     'main: loop {
+        if last_input.is_some_and(|at| at.elapsed() >= Duration::from_secs(1)) {
+            if let Err(error) = review.save(&mut state) {
+                state.set_notice(format!("Could not save review: {error}"));
+            }
+            last_input = None;
+        }
         if let Some(ref rx) = watch_rx {
             match rx.try_recv() {
                 Ok(event) => {
@@ -427,23 +461,41 @@ fn run_app_internal(
             }
         }
 
-        if state.needs_reload {
+        // Keep the editor attached to the source that was visible when it opened.
+        if state.needs_reload && annotation_editor.is_none() && active_modal.is_none() {
             let file_diffs = if let Some(ref pr) = pr_info {
                 // In PR mode, reload from GitHub
                 match load_pr_file_diffs(pr) {
                     Ok(diffs) => diffs,
                     Err(e) => {
-                        eprintln!("Warning: failed to reload PR diffs: {}", e);
-                        Vec::new()
+                        state.set_notice(format!("Could not refresh PR: {e}"));
+                        state.needs_reload = false;
+                        continue;
                     }
                 }
+            } else if let Some(commit) = state.current_commit() {
+                load_single_commit_diffs(&commit.commit_id, &options.file, backend)
             } else {
                 load_file_diffs(&options, backend)
             };
 
             // Pass changed files to reload so it can unmark them from viewed
             let changed_files = pending_watch_event.take().map(|e| e.changed_files);
-            state.reload(file_diffs, changed_files.as_ref());
+            let path = Review::path(&options, pr_info.as_ref(), backend);
+            if path != review_path {
+                if let Err(error) = review.save(&mut state) {
+                    state.needs_reload = false;
+                    state.set_notice(format!("Could not save review: {error}"));
+                    continue;
+                }
+                review_path = path;
+                state.reload(file_diffs, None);
+                review = Review::open(review_path.clone(), &mut state);
+                review.restore(&mut state, None);
+                last_size = None;
+            } else {
+                state.reload(file_diffs, changed_files.as_ref());
+            }
 
             // Re-sync viewed files from GitHub in PR mode
             if let Some(ref pr) = pr_info {
@@ -653,6 +705,11 @@ fn run_app_internal(
 
         // Process all pending events
         while let Some(current_event) = pending_events.pop_front() {
+            if matches!(current_event, Event::Key(_))
+                || matches!(current_event, Event::Mouse(m) if m.kind != MouseEventKind::Moved)
+            {
+                last_input = Some(Instant::now());
+            }
             let visible_height = terminal.size()?.height.saturating_sub(2) as usize;
             let bottom_padding = 5;
             let max_scroll = if !state.file_diffs.is_empty() {
@@ -803,6 +860,10 @@ fn run_app_internal(
                                 }
                                 ModalResult::AnnotationEdit { annotation_id } => {
                                     if let Some(ann) = state.get_annotation_by_id(annotation_id) {
+                                        if ann.outdated {
+                                            active_modal = Some(Modal::info("Outdated comment", "The original lines changed. Add a new comment on the current code."));
+                                            continue;
+                                        }
                                         let editor = AnnotationEditor::new(
                                             ann.filename.clone(),
                                             ann.target.clone(),
@@ -920,23 +981,26 @@ fn run_app_internal(
                                     active_modal = None;
                                 }
                                 ModalResult::Compare(comparison) => {
-                                    comparison.apply(&mut options);
-                                    state.set_diff_reference(diff_reference(&options, None));
-                                    // Viewed marks belong to the diff that was on screen.
-                                    state.viewed_files.clear();
-                                    state.viewed_hunks.clear();
-                                    state.reload(load_file_diffs(&options, backend), None);
-                                    if !state.file_diffs.is_empty() {
-                                        state.select_file(state.current_file);
-                                        if let Some(idx) =
-                                            state.sidebar_visible_index_for_file(state.current_file)
-                                        {
-                                            state.sidebar_selected = idx;
-                                            let visible_height =
-                                                terminal.size()?.height.saturating_sub(5) as usize;
-                                            ensure_sidebar_visible(&mut state, visible_height);
-                                        }
+                                    if let Err(error) = review.save(&mut state) {
+                                        active_modal = Some(Modal::info(
+                                            "Could not save review",
+                                            error.to_string(),
+                                        ));
+                                        continue;
                                     }
+                                    comparison.apply(&mut options);
+                                    let mut next =
+                                        AppState::new(load_file_diffs(&options, backend), None);
+                                    next.watching = state.watching;
+                                    next.settings = state.settings.clone();
+                                    next.set_vcs_name(backend.name());
+                                    next.set_diff_reference(diff_reference(&options, None));
+                                    next.adapt_layout(size.width);
+                                    state = next;
+                                    review_path = Review::path(&options, None, backend);
+                                    review = Review::open(review_path.clone(), &mut state);
+                                    review.restore(&mut state, None);
+                                    last_size = None;
                                     active_modal = None;
                                 }
                                 ModalResult::Dismissed | ModalResult::Selected(_, _) => {
@@ -1035,7 +1099,11 @@ fn run_app_internal(
                                 if mouse.column < 4 && state.current_commit_index > 0 {
                                     let new_index = state.current_commit_index - 1;
                                     navigate_stacked_commit(
-                                        &mut state, new_index, &options, backend,
+                                        &mut state,
+                                        &mut review,
+                                        new_index,
+                                        &options,
+                                        backend,
                                     );
                                 }
                                 // Right arrow click (last 4 columns to cover " > ")
@@ -1045,7 +1113,11 @@ fn run_app_internal(
                                 {
                                     let new_index = state.current_commit_index + 1;
                                     navigate_stacked_commit(
-                                        &mut state, new_index, &options, backend,
+                                        &mut state,
+                                        &mut review,
+                                        new_index,
+                                        &options,
+                                        backend,
                                     );
                                 }
                             } else if state.show_sidebar
@@ -1426,14 +1498,26 @@ fn run_app_internal(
                                 && state.current_commit_index < state.stacked_commits.len() - 1
                             {
                                 let new_index = state.current_commit_index + 1;
-                                navigate_stacked_commit(&mut state, new_index, &options, backend);
+                                navigate_stacked_commit(
+                                    &mut state,
+                                    &mut review,
+                                    new_index,
+                                    &options,
+                                    backend,
+                                );
                             }
                         }
                         // Stacked mode: navigate to previous commit
                         Some(Action::PrevCommit) => {
                             if state.stacked_mode && state.current_commit_index > 0 {
                                 let new_index = state.current_commit_index - 1;
-                                navigate_stacked_commit(&mut state, new_index, &options, backend);
+                                navigate_stacked_commit(
+                                    &mut state,
+                                    &mut review,
+                                    new_index,
+                                    &options,
+                                    backend,
+                                );
                             }
                         }
                         Some(Action::HalfPageDown) => {
@@ -2102,6 +2186,9 @@ fn run_app_internal(
     )?;
     disable_raw_mode()?;
 
+    if let Err(error) = review.save(&mut state) {
+        eprintln!("Could not save review: {error}");
+    }
     Ok(())
 }
 
