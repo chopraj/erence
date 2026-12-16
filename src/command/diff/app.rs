@@ -347,7 +347,7 @@ fn copy_annotations(state: &mut AppState, comparison: &str) {
         return;
     }
     let text = state.format_annotations_for_export(comparison);
-    let copied = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text));
+    let copied = rex::copy(&text);
     state.set_notice(match copied {
         Ok(()) => {
             let noun = if count == 1 { "comment" } else { "comments" };
@@ -355,6 +355,20 @@ fn copy_annotations(state: &mut AppState, comparison: &str) {
         }
         Err(e) => format!("Could not copy: {}", e),
     });
+}
+
+fn export_to_client(state: &mut AppState, comparison: &str) {
+    if !rex::enabled() {
+        state.set_notice("Client export requires Rex. Use the annotations menu to save locally.");
+    } else if state.annotations.is_empty() {
+        state.set_notice("No review comments to export");
+    } else {
+        let text = state.format_annotations_for_export(comparison);
+        state.set_notice(match rex::export(&text) {
+            Ok(()) => "Sent erence-review.md to Rex".to_string(),
+            Err(error) => format!("Client export failed: {error}"),
+        });
+    }
 }
 
 fn run_app_internal(
@@ -966,6 +980,10 @@ fn run_app_internal(
                                     } else {
                                         active_modal = None;
                                     }
+                                }
+                                ModalResult::AnnotationSendToClient => {
+                                    export_to_client(&mut state, &comparison);
+                                    active_modal = None;
                                 }
                                 ModalResult::AnnotationCopyAll => {
                                     copy_annotations(&mut state, &comparison);
@@ -2129,6 +2147,9 @@ fn run_app_internal(
                                 Modal::compare_picker(ComparePicker::new(backend))
                             });
                         }
+                        Some(Action::SendReviewToClient) => {
+                            export_to_client(&mut state, &comparison);
+                        }
                         Some(Action::CopyAnnotations) => {
                             copy_annotations(&mut state, &comparison);
                         }
@@ -2141,17 +2162,16 @@ fn run_app_internal(
                                     if let Some(text) =
                                         extract_selected_text(&state.selection, side_by_side)
                                     {
-                                        if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                                            let _ = clipboard.set_text(&text);
+                                        if let Err(e) = rex::copy(&text) {
+                                            state.set_notice(format!("Could not copy: {e}"));
                                         }
                                     }
                                     state.clear_selection();
                                 } else {
                                     // Otherwise copy filename
-                                    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                                        let _ = clipboard.set_text(
-                                            &state.file_diffs[state.current_file].filename,
-                                        );
+                                    let filename = &state.file_diffs[state.current_file].filename;
+                                    if let Err(e) = rex::copy(filename) {
+                                        state.set_notice(format!("Could not copy: {e}"));
                                     }
                                 }
                             }
@@ -2227,7 +2247,9 @@ fn run_app_internal(
                                         pr.number,
                                         generate_file_anchor(filename)
                                     );
-                                    let _ = open_url(&file_url);
+                                    if let Err(e) = open_url(&file_url) {
+                                        state.set_notice(format!("Could not open PR: {e}"));
+                                    }
                                 }
                             }
                         }
@@ -2303,6 +2325,9 @@ fn run_app_internal(
 }
 
 fn open_url(url: &str) -> io::Result<()> {
+    if rex::enabled() {
+        return rex::open(url.as_ref());
+    }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open").arg(url).spawn()?;

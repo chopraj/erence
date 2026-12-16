@@ -55,6 +55,7 @@ pub enum Action {
     Annotate,
     ViewAnnotations,
     CopyAnnotations,
+    SendReviewToClient,
     OpenInEditor,
     OpenInBrowser,
     Compare,
@@ -105,6 +106,7 @@ const ACTIONS: &[(Action, &str, &[&str])] = &[
     (Action::Copy, "copy", &["y"]),
     (Action::Annotate, "annotate", &["i"]),
     (Action::ViewAnnotations, "view_annotations", &["I"]),
+    (Action::SendReviewToClient, "send_review_to_client", &["O"]),
     (Action::CopyAnnotations, "copy_annotations", &["Y"]),
     (Action::OpenInEditor, "open_in_editor", &["e"]),
     (Action::OpenInBrowser, "open_in_browser", &["o"]),
@@ -459,6 +461,15 @@ impl Keymap {
                 .join(" / "),
             description,
         };
+        let mut annotations = vec![
+            row(&[Copy], "Copy selection (or filename)"),
+            row(&[Annotate], "Annotate selection / hunk / file"),
+            row(&[ViewAnnotations], "View all annotations"),
+            row(&[CopyAnnotations], "Copy all comments to the clipboard"),
+        ];
+        if super::rex::enabled() {
+            annotations.push(row(&[SendReviewToClient], "Download review to Rex client"));
+        }
         vec![
             KeyBindSection {
                 title: "Global",
@@ -528,12 +539,7 @@ impl Keymap {
             },
             KeyBindSection {
                 title: "Selection & Annotations",
-                bindings: vec![
-                    row(&[Copy], "Copy selection (or filename)"),
-                    row(&[Annotate], "Annotate selection / hunk / file"),
-                    row(&[ViewAnnotations], "View all annotations"),
-                    row(&[CopyAnnotations], "Copy all comments to the clipboard"),
-                ],
+                bindings: annotations,
             },
         ]
     }

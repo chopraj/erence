@@ -130,6 +130,47 @@ impl Activity {
     }
 }
 
+/// In a Rex pane the person pressing y may be on a different computer.
+/// OSC 52 routes the copy to the client that owns this terminal.
+pub(super) fn copy(text: &str) -> io::Result<()> {
+    if enabled() {
+        return emit(&format!("\x1b]52;c;{}\x1b\\", STANDARD.encode(text)));
+    }
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_text(text))
+        .map_err(io::Error::other)
+}
+
+/// Let Rex identify the connected client from the calling block. Never open
+/// the host's browser as a fallback if the client is disconnected.
+pub(super) fn open(target: &std::ffi::OsStr) -> io::Result<()> {
+    let output = std::process::Command::new("rex")
+        .args(["open", "--"])
+        .arg(target)
+        .output()?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let error = String::from_utf8_lossy(&output.stderr);
+        Err(io::Error::other(
+            error
+                .lines()
+                .next()
+                .unwrap_or("No Rex client available")
+                .to_owned(),
+        ))
+    }
+}
+
+/// The CLI transfers local files before returning. Send a Markdown file
+/// only on the user's explicit export action, never on an ordinary save.
+pub(super) fn export(text: &str) -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("erence-review.md");
+    std::fs::write(&path, text)?;
+    open(path.as_os_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

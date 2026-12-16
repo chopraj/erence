@@ -99,6 +99,9 @@ Add [contrib/rex.lua](contrib/rex.lua) once to `~/.config/rex/init.lua`, then ru
 | `Ctrl+B` then `d` | Open a floating, watched review of the focused terminal's worktree. Repeat inside the viewer to hide it. |
 | `Ctrl+B` then `Shift+D` | Open a side-by-side split, dock a floating review or float the focused split. |
 | `q` | Quit the viewer and clear its Rex restore command. |
+| `y` / `Y` | Copy the selection or filename / all comments as Markdown to the Rex client clipboard. |
+| `o` | In a PR, open the current file on GitHub in the client's browser. |
+| `O` or `I` then `O` | Send `erence-review.md` to the connected client through `rex open`. Use `I` then `o` to save on the host instead. |
 
 Each worktree gets its own viewer within a Rex window. Hiding it keeps the process alive. Rex activity shows PR fetch progress, watched edits, files that need another review, outdated comments and review completion. The activity messages contain counts only, with no code, paths or comments.
 
@@ -281,6 +284,7 @@ copy = "y"
 annotate = "i"
 view_annotations = "I"
 copy_annotations = "Y"
+send_review_to_client = "O"      # Rex only
 open_in_editor = "e"
 open_in_browser = "o"            # PR mode
 compare = "b"

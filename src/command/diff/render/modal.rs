@@ -100,6 +100,7 @@ pub enum ModalResult {
     AnnotationEdit { annotation_id: u64 },
     AnnotationDelete { annotation_id: u64 },
     AnnotationCopyAll,
+    AnnotationSendToClient,
     AnnotationDeleteAll,
     AnnotationExport(String),
     Compare(Comparison),
@@ -906,7 +907,10 @@ impl Modal {
                 Span::styled(" copy  ", Style::default().fg(t.ui.text_muted)),
                 Span::styled("│  ", Style::default().fg(t.ui.border_unfocused)),
                 Span::styled("o", Style::default().fg(t.ui.text_muted)),
-                Span::styled(" export", Style::default().fg(t.ui.text_muted)),
+                Span::styled(
+                    if super::super::rex::enabled() { " export  O Rex" } else { " export" },
+                    Style::default().fg(t.ui.text_muted),
+                ),
             ])
         };
         let footer = Paragraph::new(footer_text).alignment(ratatui::prelude::Alignment::Center);
@@ -1299,6 +1303,9 @@ impl Modal {
                                 annotation_id: ann.id,
                             }
                         }),
+                        KeyCode::Char('O') if super::super::rex::enabled() => {
+                            Some(ModalResult::AnnotationSendToClient)
+                        }
                         KeyCode::Char('y') => Some(ModalResult::AnnotationCopyAll),
                         KeyCode::Char('D') => Some(ModalResult::AnnotationDeleteAll),
                         KeyCode::Char('o') => {
