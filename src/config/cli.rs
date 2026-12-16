@@ -52,6 +52,14 @@ pub struct DiffOptions {
     #[arg(long, conflicts_with_all = ["staged", "reference", "pr", "detect_pr", "stacked"])]
     pub unstaged: bool,
 
+    /// Use the phone layout at any terminal width (automatic below 64 columns)
+    #[arg(long, conflicts_with = "no_mobile")]
+    pub mobile: bool,
+
+    /// Keep desktop controls even in a narrow terminal
+    #[arg(long)]
+    pub no_mobile: bool,
+
     /// Checkpoint on Rex overlay hide and show changes on return
     #[arg(long, hide = true)]
     pub rex_overlay: bool,

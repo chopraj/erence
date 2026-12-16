@@ -59,6 +59,17 @@ pub struct DiffViewSettings {
     pub context: ContextConfig,
     pub tab_width: usize,
     pub wrap: bool,
+    pub mobile: bool,
+}
+
+impl DiffViewSettings {
+    pub fn number_width(&self, rows: usize) -> usize {
+        if self.mobile {
+            (rows.max(1).ilog10() as usize + 1).max(2)
+        } else {
+            4
+        }
+    }
 }
 
 impl Default for DiffViewSettings {
@@ -67,6 +78,7 @@ impl Default for DiffViewSettings {
             context: ContextConfig::default(),
             tab_width: 4,
             wrap: false,
+            mobile: false,
         }
     }
 }

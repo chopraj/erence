@@ -579,6 +579,8 @@ mod tests {
             staged: true,
             unstaged: false,
             pick: false,
+            mobile: false,
+            no_mobile: false,
             rex_overlay: false,
             no_resume: false,
             reference: None,

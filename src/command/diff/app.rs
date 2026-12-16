@@ -98,6 +98,20 @@ fn ensure_sidebar_visible(state: &mut AppState, visible_height: usize) {
     }
 }
 
+fn panel_layout(state: &AppState, width: u16) -> PanelLayout {
+    let layout = state.file_diffs.get(state.current_file)
+        .map_or(state.diff_layout, |file| state.diff_layout.for_file(file));
+    let mut panel = PanelLayout::calculate(
+        width,
+        if state.show_sidebar { sidebar_width(width) } else { 0 },
+        state.show_sidebar,
+        layout,
+    );
+    let digits = state.settings.number_width(state.side_by_side_ref().len());
+    panel.gutter_width = digits as u16 + 1 + u16::from(layout == DiffLayout::Unified);
+    panel
+}
+
 /// Compute the largest horizontal scroll offset that still keeps content
 /// in view for the current file. Walks `side_by_side` for the longest line
 /// on each side and compares against the panel widths from `PanelLayout`.
@@ -383,7 +397,6 @@ fn run_app_internal(
 
     // Initialize state before TUI so we can sync viewed files
     let mut state = AppState::new(file_diffs, options.focus.as_deref());
-    state.settings.wrap = options.wrap;
     state.set_vcs_name(backend.name());
 
     // Set diff reference for annotation export context
@@ -404,7 +417,7 @@ fn run_app_internal(
         }
     }
     if let Ok((width, _)) = crossterm::terminal::size() {
-        state.adapt_layout(width);
+        state.configure_layout(width, &options);
     }
     review.restore(&mut state, options.focus.as_deref());
 
@@ -548,7 +561,7 @@ fn run_app_internal(
         }
         activity.update(&state, &checkpoint);
         let size = terminal.size()?;
-        state.adapt_layout(size.width);
+        state.configure_layout(size.width, &options);
         let dimensions = (size, state.show_sidebar, state.diff_layout);
         if last_size != Some(dimensions) {
             ensure_sidebar_visible(&mut state, size.height.saturating_sub(5).max(1) as usize);
@@ -678,17 +691,7 @@ fn run_app_internal(
                     let t = theme::get();
                     let term = frame.area();
                     let header_h: u16 = if state.stacked_mode { 1 } else { 0 };
-                    let sidebar_w: u16 = if state.show_sidebar {
-                        sidebar_width(term.width)
-                    } else {
-                        0
-                    };
-                    let layout = PanelLayout::calculate(
-                        term.width,
-                        sidebar_w,
-                        state.show_sidebar,
-                        state.diff_layout.for_file(diff),
-                    );
+                    let layout = panel_layout(&state, term.width);
 
                     let sel = &state.selection;
                     let (_, sel_end) = sel.normalized_range();
@@ -777,7 +780,12 @@ fn run_app_internal(
             let bottom_padding = 5;
             let max_scroll = if !state.file_diffs.is_empty() {
                 let total_lines = state.total_lines();
-                total_lines.saturating_sub(visible_height.saturating_sub(bottom_padding))
+                if state.settings.wrap {
+                    // A short file can fill many screens once lines wrap.
+                    total_lines.saturating_sub(1)
+                } else {
+                    total_lines.saturating_sub(visible_height.saturating_sub(bottom_padding))
+                }
             } else {
                 0
             };
@@ -1081,7 +1089,7 @@ fn run_app_internal(
                                     next.settings = state.settings.clone();
                                     next.set_vcs_name(backend.name());
                                     next.set_diff_reference(diff_reference(&options, None));
-                                    next.adapt_layout(size.width);
+                                    next.configure_layout(size.width, &options);
                                     state = next;
                                     review_path = Review::path(&options, None, backend);
                                     review = Review::open(review_path.clone(), &mut state);
@@ -1253,12 +1261,7 @@ fn run_app_internal(
                                 state.clear_selection();
 
                                 // Calculate layout for selection
-                                let layout = PanelLayout::calculate(
-                                    term_size.width,
-                                    sidebar_width,
-                                    state.show_sidebar,
-                                    effective_layout,
-                                );
+                                let layout = panel_layout(&state, term_size.width);
 
                                 if let Some(panel) = layout.panel_at_x(mouse.column) {
                                     let is_gutter = layout.is_in_gutter(mouse.column, panel);
@@ -1326,12 +1329,7 @@ fn run_app_internal(
                                     let content_start_y = header_height + 1;
 
                                     if mouse.row >= content_start_y {
-                                        let layout = PanelLayout::calculate(
-                                            term_size.width,
-                                            sidebar_width,
-                                            state.show_sidebar,
-                                            effective_layout,
-                                        );
+                                        let layout = panel_layout(&state, term_size.width);
 
                                         let rel_y = (mouse.row - content_start_y) as usize;
                                         // Account for context lines and file annotations
@@ -1649,10 +1647,7 @@ fn run_app_internal(
                                 let diff = &state.file_diffs[state.current_file];
                                 if !diff.new_content.is_empty() {
                                     let layout = if state.diff_layout == DiffLayout::NewOnly {
-                                        DiffLayout::adaptive(
-                                            terminal.size()?.width,
-                                            state.show_sidebar,
-                                        )
+                                        state.automatic_layout(terminal.size()?.width)
                                     } else {
                                         DiffLayout::NewOnly
                                     };
@@ -1665,10 +1660,7 @@ fn run_app_internal(
                                 let diff = &state.file_diffs[state.current_file];
                                 if !diff.old_content.is_empty() {
                                     let layout = if state.diff_layout == DiffLayout::OldOnly {
-                                        DiffLayout::adaptive(
-                                            terminal.size()?.width,
-                                            state.show_sidebar,
-                                        )
+                                        state.automatic_layout(terminal.size()?.width)
                                     } else {
                                         DiffLayout::OldOnly
                                     };
@@ -1678,7 +1670,7 @@ fn run_app_internal(
                         }
                         Some(Action::ResetFullscreen) => {
                             let layout =
-                                DiffLayout::adaptive(terminal.size()?.width, state.show_sidebar);
+                                state.automatic_layout(terminal.size()?.width);
                             state.set_layout(layout);
                         }
                         Some(Action::MoveDown) => {

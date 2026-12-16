@@ -1414,6 +1414,7 @@ pub fn render_diff(
 
     // side_by_side is now passed as a parameter (pre-computed and cached)
     let line_stats = compute_line_stats(side_by_side);
+    let digits = settings.number_width(side_by_side.len());
 
     let is_new_file = diff.old_content.is_empty() && !diff.new_content.is_empty();
     let is_deleted_file = !diff.old_content.is_empty() && diff.new_content.is_empty();
@@ -1537,7 +1538,7 @@ pub fn render_diff(
                     annotation_indicator_style,
                 ));
 
-                let prefix = format!("{:4} ", num);
+                let prefix = format!("{num:digits$} ");
                 let gutter_bg = t.diff.added_gutter_bg;
                 let gutter_bg = if new_line_selected {
                     blend_with_selection(gutter_bg)
@@ -1718,7 +1719,7 @@ pub fn render_diff(
                     annotation_indicator_style,
                 ));
 
-                let prefix = format!("{:4} ", num);
+                let prefix = format!("{num:digits$} ");
                 let gutter_bg = t.diff.deleted_gutter_bg;
                 let gutter_bg = if old_line_selected {
                     blend_with_selection(gutter_bg)
@@ -2071,7 +2072,7 @@ pub fn render_diff(
                 };
                 let gutter = gutter_bg.unwrap_or(bg);
                 prefix.push(Span::styled(
-                    format!("{num:4}{mark} "),
+                    format!("{num:digits$}{mark} "),
                     Style::default()
                         .fg(gutter_fg.unwrap_or(t.ui.line_number))
                         .bg(if selected {

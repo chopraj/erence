@@ -382,13 +382,27 @@ impl AppState {
         self.hunks_ref()
     }
 
-    pub fn adapt_layout(&mut self, width: u16) {
-        self.show_sidebar = self.sidebar_override.unwrap_or(width >= 64);
+    pub fn configure_layout(&mut self, width: u16, options: &super::DiffOptions) {
+        self.settings.mobile = options.mobile || (!options.no_mobile && width < 64);
+        self.settings.wrap = options.wrap || self.settings.mobile;
+        self.adapt_layout(width);
+    }
+
+    pub fn automatic_layout(&self, width: u16) -> DiffLayout {
+        if self.settings.mobile {
+            DiffLayout::Unified
+        } else {
+            DiffLayout::adaptive(width, self.show_sidebar)
+        }
+    }
+
+    pub(super) fn adapt_layout(&mut self, width: u16) {
+        self.show_sidebar = !self.settings.mobile && self.sidebar_override.unwrap_or(width >= 64);
         if !self.show_sidebar {
             self.focused_panel = FocusedPanel::DiffView;
         }
         if matches!(self.diff_layout, DiffLayout::Split | DiffLayout::Unified) {
-            self.set_layout(DiffLayout::adaptive(width, self.show_sidebar));
+            self.set_layout(self.automatic_layout(width));
         }
     }
 
@@ -1204,6 +1218,26 @@ mod tests {
         assert_eq!(state.selection.anchor.line, 2);
         assert_eq!(state.search_state.match_count(), 2);
         assert!(state.viewed_hunks["a.txt"].contains(&0));
+    }
+
+    #[test]
+    fn mobile_is_temporary_and_keeps_the_desktop_preferences() {
+        let mut state = AppState::new(vec![], None);
+        let mut options = super::super::DiffOptions::default();
+        state.sidebar_override = Some(true);
+        state.configure_layout(63, &options);
+        assert!(state.settings.mobile && state.settings.wrap && !state.show_sidebar);
+        state.configure_layout(64, &options);
+        assert!(!state.settings.mobile && !state.settings.wrap && state.show_sidebar);
+        options.mobile = true;
+        state.configure_layout(175, &options);
+        assert_eq!(state.diff_layout, DiffLayout::Unified);
+        assert!(!state.show_sidebar);
+        options.mobile = false;
+        options.no_mobile = true;
+        options.wrap = true;
+        state.configure_layout(50, &options);
+        assert!(state.settings.wrap && state.show_sidebar && !state.settings.mobile);
     }
 
     #[test]
