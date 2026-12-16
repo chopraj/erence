@@ -75,6 +75,13 @@ fn review_key(
     format!("{:x}.json", key.finalize())
 }
 
+pub(super) fn state_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| dirs::home_dir().map(|p| p.join(".local/state")))
+}
+
 impl Review {
     pub fn path(
         options: &DiffOptions,
@@ -84,10 +91,7 @@ impl Review {
         if options.no_resume {
             return None;
         }
-        let base = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_absolute())
-            .or_else(|| dirs::home_dir().map(|p| p.join(".local/state")))?;
+        let base = state_home()?;
         let cwd = std::env::current_dir().ok()?;
         let root = cwd
             .ancestors()

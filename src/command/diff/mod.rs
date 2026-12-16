@@ -13,6 +13,7 @@ pub(crate) mod keymap;
 mod render;
 mod review;
 pub(crate) mod rex;
+pub(crate) mod rex_resume;
 mod search;
 mod state;
 mod sticky_lines;

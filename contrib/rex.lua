@@ -138,3 +138,6 @@ rex.action{ name = "erence_dock", title = "Dock or float erence",
   run = function(ctx) erence_review(ctx, true) end }
 rex.bind("ctrl+b>d", "erence_review")
 rex.bind("ctrl+b>shift+d", "erence_dock")
+
+-- Only allow erence to restore an opaque review ID, with no extra arguments.
+rex.set("resume.trust.erence", { command = { erence_bin, "resume", rex.match.id } })

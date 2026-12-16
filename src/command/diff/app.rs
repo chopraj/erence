@@ -46,7 +46,7 @@ use super::render::{
     ModalFileStatus, ModalResult,
 };
 use super::review::Review;
-use super::rex;
+use super::{rex, rex_resume};
 use super::state::{adjust_scroll_for_hunk, adjust_scroll_to_line, AppState};
 use super::theme;
 use super::types::{
@@ -445,6 +445,7 @@ fn run_app_internal(
 
     let mut checkpoint = Checkpoint::default();
     let mut activity = rex::Activity::default();
+    let mut register_resume = true;
     let mut last_size = None;
     let mut last_input: Option<Instant> = None;
     'main: loop {
@@ -522,6 +523,15 @@ fn run_app_internal(
             }
         }
 
+        if register_resume {
+            if let Err(e) =
+                rex_resume::register(&options, pr_info.as_ref(), state.watching, backend.name())
+            {
+                rex_resume::clear();
+                state.set_notice(format!("Rex resume unavailable: {e}"));
+            }
+            register_resume = false;
+        }
         activity.update(&state, &checkpoint);
         let size = terminal.size()?;
         state.adapt_layout(size.width);
@@ -1046,6 +1056,7 @@ fn run_app_internal(
                                     }
                                     checkpoint.reset(&mut state);
                                     comparison.apply(&mut options);
+                                    register_resume = true;
                                     let mut next =
                                         AppState::new(load_file_diffs(&options, backend), None);
                                     next.watching = state.watching;
@@ -1681,6 +1692,7 @@ fn run_app_internal(
                             if pr_info.is_some() {
                                 // PR mode doesn't support watching
                             } else {
+                                register_resume = true;
                                 state.watching = !state.watching;
                                 if state.watching {
                                     if let Some((handle, rx)) = setup_watcher() {
@@ -2189,6 +2201,7 @@ fn run_app_internal(
                                     std::process::Command::new(&editor).arg(filename).status()
                                 };
                                 let _ = status;
+                                register_resume = true;
 
                                 enable_raw_mode()?;
                                 execute!(
@@ -2272,6 +2285,9 @@ fn run_app_internal(
     }
 
     activity.clear();
+    if !options.no_resume {
+        rex_resume::clear();
+    }
     let _ = execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags);
     execute!(
         terminal.backend_mut(),

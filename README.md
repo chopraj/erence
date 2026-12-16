@@ -98,9 +98,11 @@ Add [contrib/rex.lua](contrib/rex.lua) once to `~/.config/rex/init.lua`, then ru
 | --- | --- |
 | `Ctrl+B` then `d` | Open a floating, watched review of the focused terminal's worktree. Repeat inside the viewer to hide it. |
 | `Ctrl+B` then `Shift+D` | Open a side-by-side split, dock a floating review or float the focused split. |
-| `q` | Quit the viewer. |
+| `q` | Quit the viewer and clear its Rex restore command. |
 
 Each worktree gets its own viewer within a Rex window. Hiding it keeps the process alive. Rex activity shows PR fetch progress, watched edits, files that need another review, outdated comments and review completion. The activity messages contain counts only, with no code, paths or comments.
+
+When Rex supplies a [program resume token](https://www.superlogical.com/rex/docs/build/program-resume), erence registers a restart command for the current comparison, including changes made with `b` or `w`. It resolves detected PRs to a specific PR URL. The command uses an ID that identifies local launch settings under `$XDG_STATE_HOME/erence/rex/v1/` (default `~/.local/state/erence/rex/v1/`). It reopens the saved review in its original directory. Use `--no-resume` to skip both restart registration and saved progress.
 
 ### Changes since a checkpoint
 

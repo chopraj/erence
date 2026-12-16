@@ -31,9 +31,12 @@ pub struct Cli {
 pub enum Commands {
     /// Launch the adaptive unified and side-by-side diff viewer
     Diff(DiffOptions),
+    #[command(hide = true)]
+    Resume { id: String },
 }
 
-#[derive(clap::Args, Default)]
+#[derive(clap::Args, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DiffOptions {
     /// Commit reference: SHA, HEAD, HEAD~3..HEAD, main..feature, main...feature,
     /// main...- (this branch + uncommitted changes since it left main)
@@ -125,7 +128,9 @@ mod tests {
         for flag in ["--staged", "--cached", "--unstaged"] {
             let cli = Cli::try_parse_from(["erence", "diff", flag, "--watch", "--file", "a.txt"])
                 .unwrap();
-            let Commands::Diff(options) = cli.command;
+            let Commands::Diff(options) = cli.command else {
+                panic!("expected diff")
+            };
             assert_eq!(options.staged, flag != "--unstaged");
             assert_eq!(options.unstaged, flag == "--unstaged");
             assert!(options.watch);
@@ -150,7 +155,9 @@ mod tests {
     #[test]
     fn test_diff_wrap_flag_parses() {
         let cli = Cli::try_parse_from(["erence", "diff", "--wrap"]).unwrap();
-        let Commands::Diff(options) = cli.command;
+        let Commands::Diff(options) = cli.command else {
+            panic!("expected diff")
+        };
         assert!(options.wrap);
     }
 
