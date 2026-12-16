@@ -312,7 +312,7 @@ update_homebrew_formula() {
     # Generate new formula content
     cat > Formula/lumen.rb << EOF
 class Lumen < Formula
-  desc "lumen is a command-line tool that can show pretty diff, generate commit messages with AI, summarise diffs / commits, and more without requiring an API key."
+  desc "Terminal diff viewer and code review tool for Git and Jujutsu"
   homepage "https://github.com/jnsahaj/lumen"
   version "$version"
 

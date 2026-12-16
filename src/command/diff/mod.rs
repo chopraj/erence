@@ -26,24 +26,8 @@ use std::thread;
 use spinoff::{spinners, Color, Spinner};
 
 use crate::commit_reference::CommitReference;
+pub use crate::config::cli::DiffOptions;
 use crate::vcs::VcsBackend;
-
-pub struct DiffOptions {
-    pub staged: bool,
-    pub unstaged: bool,
-    /// Open the compare picker at start.
-    pub pick: bool,
-    pub reference: Option<CommitReference>,
-    pub pr: Option<String>,
-    pub detect_pr: bool,
-    pub file: Option<Vec<String>>,
-    pub watch: bool,
-    pub theme: Option<String>,
-    pub stacked: bool,
-    pub focus: Option<String>,
-    pub origin: Option<String>,
-    pub wrap: bool,
-}
 
 #[derive(Clone)]
 pub struct PrInfo {

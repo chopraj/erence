@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand, ValueEnum};
-use std::str::FromStr;
+use std::path::PathBuf;
 
 use crate::commit_reference::CommitReference;
 
@@ -13,22 +13,11 @@ pub enum VcsOverride {
 }
 
 #[derive(Parser)]
-#[command(name = "erence")]
-#[command(about = "AI-powered CLI tool for git commit summaries", long_about = None)]
-#[command(version)]
+#[command(version, about)]
 pub struct Cli {
-    /// Path to configuration file eg: ./path/to/lumen.config.json
+    /// Path to a JSON file with theme and wrap settings
     #[arg(long)]
-    pub config: Option<String>,
-
-    #[arg(value_enum, short = 'p', long = "provider")]
-    pub provider: Option<ProviderType>,
-
-    #[arg(short = 'k', long = "api-key")]
-    pub api_key: Option<String>,
-
-    #[arg(short = 'm', long = "model")]
-    pub model: Option<String>,
+    pub config: Option<PathBuf>,
 
     /// Version control system to use (auto-detected if not specified)
     #[arg(value_enum, long = "vcs")]
@@ -38,131 +27,67 @@ pub struct Cli {
     pub command: Commands,
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, ValueEnum, Debug)]
-pub enum ProviderType {
-    Openai,
-    Groq,
-    Claude,
-    Ollama,
-    OpencodeZen,
-    Openrouter,
-    Deepseek,
-    Gemini,
-    Xai,
-    Vercel,
-}
-
-impl FromStr for ProviderType {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "openai" => Ok(ProviderType::Openai),
-            "groq" => Ok(ProviderType::Groq),
-            "claude" => Ok(ProviderType::Claude),
-            "ollama" => Ok(ProviderType::Ollama),
-            "opencode-zen" => Ok(ProviderType::OpencodeZen),
-            "openrouter" => Ok(ProviderType::Openrouter),
-            "deepseek" => Ok(ProviderType::Deepseek),
-            "gemini" => Ok(ProviderType::Gemini),
-            "xai" => Ok(ProviderType::Xai),
-            "vercel" => Ok(ProviderType::Vercel),
-            _ => Err(format!("Unknown provider: {}", s)),
-        }
-    }
-}
-
 #[derive(Subcommand)]
 pub enum Commands {
-    /// Explain the changes in a commit, or the current diff (default). Use --list to select commit interactively
-    Explain {
-        /// Commit reference: SHA, HEAD, HEAD~3..HEAD, main..feature, main...feature, main..- (range + working tree), main...- (merge base + working tree)
-        #[arg(value_parser = clap::value_parser!(CommitReference))]
-        reference: Option<CommitReference>,
-
-        /// Use staged diff only (when showing uncommitted changes)
-        #[arg(long)]
-        staged: bool,
-
-        /// Ask a question instead of summary
-        #[arg(short, long)]
-        query: Option<String>,
-
-        /// Select commit interactively using fuzzy finder
-        #[arg(long)]
-        list: bool,
-    },
-    /// List all commits in an interactive fuzzy-finder, and summarize the changes
-    List,
-    /// Generate a commit message for the staged changes
-    Draft {
-        /// Add context to communicate intent
-        #[arg(short, long)]
-        context: Option<String>,
-    },
-
-    Operate {
-        #[arg()]
-        query: String,
-    },
     /// Launch interactive side-by-side diff viewer
-    Diff {
-        /// Commit reference: SHA, HEAD, HEAD~3..HEAD, main..feature, main...feature,
-        /// main...- (this branch + uncommitted changes since it left main)
-        /// Can also be a PR number or URL (e.g., 123 or https://github.com/owner/repo/pull/123)
-        #[arg(value_parser = clap::value_parser!(CommitReference))]
-        reference: Option<CommitReference>,
+    Diff(DiffOptions),
+}
 
-        /// Show only staged changes (HEAD vs index; Git only)
-        #[arg(long, visible_alias = "cached", conflicts_with_all = ["unstaged", "reference", "pr", "detect_pr", "stacked"])]
-        staged: bool,
+#[derive(clap::Args)]
+pub struct DiffOptions {
+    /// Commit reference: SHA, HEAD, HEAD~3..HEAD, main..feature, main...feature,
+    /// main...- (this branch + uncommitted changes since it left main)
+    /// Can also be a PR number or URL (e.g., 123 or https://github.com/owner/repo/pull/123)
+    #[arg(value_parser = clap::value_parser!(CommitReference))]
+    pub reference: Option<CommitReference>,
 
-        /// Show only unstaged tracked changes (index vs working tree; Git only)
-        #[arg(long, conflicts_with_all = ["staged", "reference", "pr", "detect_pr", "stacked"])]
-        unstaged: bool,
+    /// Show only staged changes (HEAD vs index; Git only)
+    #[arg(long, visible_alias = "cached", conflicts_with_all = ["unstaged", "reference", "pr", "detect_pr", "stacked"])]
+    pub staged: bool,
 
-        /// Open the compare picker at start, to choose a branch or staged/unstaged changes
-        #[arg(long, conflicts_with_all = ["pr", "detect_pr", "stacked"])]
-        pick: bool,
+    /// Show only unstaged tracked changes (index vs working tree; Git only)
+    #[arg(long, conflicts_with_all = ["staged", "reference", "pr", "detect_pr", "stacked"])]
+    pub unstaged: bool,
 
-        /// View a GitHub pull request (number or URL)
-        #[arg(long)]
-        pr: Option<String>,
+    /// Open the compare picker at start, to choose a branch or staged/unstaged changes
+    #[arg(long, conflicts_with_all = ["pr", "detect_pr", "stacked"])]
+    pub pick: bool,
 
-        /// Detect the PR associated with the current branch and view it
-        #[arg(long = "detect-pr", conflicts_with = "pr")]
-        detect_pr: bool,
+    /// View a GitHub pull request (number or URL)
+    #[arg(long)]
+    pub pr: Option<String>,
 
-        /// Filter to specific files
-        #[arg(short, long)]
-        file: Option<Vec<String>>,
+    /// Detect the PR associated with the current branch and view it
+    #[arg(long = "detect-pr", conflicts_with = "pr")]
+    pub detect_pr: bool,
 
-        /// Watch for file changes and auto-reload
-        #[arg(short, long)]
-        watch: bool,
+    /// Filter to specific files
+    #[arg(short, long)]
+    pub file: Option<Vec<String>>,
 
-        /// Color theme (e.g., dracula, nord, gruvbox-dark, catppuccin-mocha)
-        #[arg(short, long)]
-        theme: Option<String>,
+    /// Watch for file changes and auto-reload
+    #[arg(short, long)]
+    pub watch: bool,
 
-        /// Show commits stacked (commit-by-commit navigation with ctrl+l/h)
-        #[arg(long)]
-        stacked: bool,
+    /// Color theme (e.g., dracula, nord, gruvbox-dark, catppuccin-mocha)
+    #[arg(short, long)]
+    pub theme: Option<String>,
 
-        /// Initially focus on this file path
-        #[arg(long)]
-        focus: Option<String>,
+    /// Show commits stacked (commit-by-commit navigation with ctrl+l/h)
+    #[arg(long)]
+    pub stacked: bool,
 
-        /// Origin repository in owner/repo format (default: origin git remote)
-        #[arg(long)]
-        origin: Option<String>,
+    /// Initially focus on this file path
+    #[arg(long)]
+    pub focus: Option<String>,
 
-        /// Soft-wrap long diff lines instead of scrolling horizontally
-        #[arg(long)]
-        wrap: bool,
-    },
-    /// Interactively configure Lumen (provider, API key)
-    Configure,
+    /// Origin repository in owner/repo format (default: origin git remote)
+    #[arg(long)]
+    pub origin: Option<String>,
+
+    /// Soft-wrap long diff lines instead of scrolling horizontally
+    #[arg(long)]
+    pub wrap: bool,
 }
 
 #[cfg(test)]
@@ -171,40 +96,31 @@ mod tests {
 
     #[test]
     fn test_vcs_git_parses() {
-        let cli = Cli::try_parse_from(["lumen", "--vcs", "git", "diff"]).unwrap();
+        let cli = Cli::try_parse_from(["erence", "--vcs", "git", "diff"]).unwrap();
         assert_eq!(cli.vcs, Some(VcsOverride::Git));
     }
 
     #[test]
     fn test_vcs_jj_parses() {
-        let cli = Cli::try_parse_from(["lumen", "--vcs", "jj", "diff"]).unwrap();
+        let cli = Cli::try_parse_from(["erence", "--vcs", "jj", "diff"]).unwrap();
         assert_eq!(cli.vcs, Some(VcsOverride::Jj));
     }
 
     #[test]
     fn test_vcs_not_specified() {
-        let cli = Cli::try_parse_from(["lumen", "diff"]).unwrap();
+        let cli = Cli::try_parse_from(["erence", "diff"]).unwrap();
         assert_eq!(cli.vcs, None);
     }
 
     #[test]
     fn test_diff_index_filters() {
         for flag in ["--staged", "--cached", "--unstaged"] {
-            let cli =
-                Cli::try_parse_from(["lumen", "diff", flag, "--watch", "--file", "a.txt"]).unwrap();
-            match cli.command {
-                Commands::Diff {
-                    staged,
-                    unstaged,
-                    watch,
-                    ..
-                } => {
-                    assert_eq!(staged, flag != "--unstaged");
-                    assert_eq!(unstaged, flag == "--unstaged");
-                    assert!(watch);
-                }
-                _ => panic!("expected diff command"),
-            }
+            let cli = Cli::try_parse_from(["erence", "diff", flag, "--watch", "--file", "a.txt"])
+                .unwrap();
+            let Commands::Diff(options) = cli.command;
+            assert_eq!(options.staged, flag != "--unstaged");
+            assert_eq!(options.unstaged, flag == "--unstaged");
+            assert!(options.watch);
             for incompatible in [
                 vec!["HEAD"],
                 vec!["--pr", "142"],
@@ -216,7 +132,7 @@ mod tests {
                     "--unstaged"
                 }],
             ] {
-                let mut args = vec!["lumen", "diff", flag];
+                let mut args = vec!["erence", "diff", flag];
                 args.extend(incompatible);
                 assert!(Cli::try_parse_from(args).is_err());
             }
@@ -225,10 +141,19 @@ mod tests {
 
     #[test]
     fn test_diff_wrap_flag_parses() {
-        let cli = Cli::try_parse_from(["lumen", "diff", "--wrap"]).unwrap();
-        match cli.command {
-            Commands::Diff { wrap, .. } => assert!(wrap),
-            _ => panic!("expected diff command"),
+        let cli = Cli::try_parse_from(["erence", "diff", "--wrap"]).unwrap();
+        let Commands::Diff(options) = cli.command;
+        assert!(options.wrap);
+    }
+
+    #[test]
+    fn rejects_removed_commands_and_flags() {
+        for command in ["explain", "list", "draft", "operate", "configure"] {
+            let err = Cli::try_parse_from(["erence", command]).err().unwrap();
+            assert_eq!(err.kind(), clap::error::ErrorKind::InvalidSubcommand);
+        }
+        for flag in ["--provider", "--model", "--api-key", "-p", "-m", "-k"] {
+            assert!(Cli::try_parse_from(["erence", flag, "value", "diff"]).is_err());
         }
     }
 }
