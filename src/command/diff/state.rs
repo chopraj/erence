@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use tree_sitter::{Parser, Tree};
 
@@ -147,6 +147,8 @@ pub struct AppState {
     /// Files that match the hide patterns. Empty while `show_hidden` is on.
     pub hidden_files: Vec<FileDiff>,
     pub show_hidden: bool,
+    /// A footer message, such as "Copied 3 comments", and when it was set.
+    notice: Option<(String, Instant)>,
     pub sidebar_items: Vec<SidebarItem>,
     pub sidebar_visible: Vec<usize>,
     pub collapsed_dirs: HashSet<String>,
@@ -285,6 +287,7 @@ impl AppState {
             file_diffs,
             hidden_files,
             show_hidden: false,
+            notice: None,
             sidebar_items,
             sidebar_visible,
             collapsed_dirs,
@@ -918,52 +921,97 @@ impl AppState {
         self.annotations.retain(|a| a.id != id);
     }
 
-    /// Format all annotations for export (GitHub PR review comment style).
-    ///
-    /// Uses `path`, `line`/`start_line`, and `side` references instead of
-    /// embedding full source code — matching the shape of the GitHub Pull
-    /// Request review comment API.
-    pub fn format_annotations_for_export(&self) -> String {
-        let mut result = String::new();
+    /// Formats all comments as a prompt for a coding agent: each comment with
+    /// its file, its lines and the code it points to, in file and line order.
+    pub fn format_annotations_for_export(&self, comparison: &str) -> String {
+        let start_line = |ann: &Annotation| match ann.target {
+            AnnotationTarget::File => 0,
+            AnnotationTarget::LineRange { start_line, .. } => start_line,
+        };
+        let mut annotations: Vec<&Annotation> = self.annotations.iter().collect();
+        annotations.sort_by(|a, b| {
+            a.filename
+                .cmp(&b.filename)
+                .then(start_line(a).cmp(&start_line(b)))
+        });
 
-        if let Some(ref reference) = self.diff_reference {
-            result.push_str(&format!("# {}\n\n", reference));
-        }
-
-        for (i, ann) in self.annotations.iter().enumerate() {
-            if i > 0 {
-                result.push_str("---\n\n");
-            }
-
+        let mut result = format!("# Review comments on {}\n", comparison);
+        for ann in annotations {
+            result.push('\n');
             match &ann.target {
                 AnnotationTarget::File => {
-                    result.push_str(&format!("**{}**\n\n", ann.filename));
+                    result.push_str(&format!("## {} (whole file)\n\n", ann.filename));
                 }
-                AnnotationTarget::LineRange { panel, start_line, end_line, .. } => {
-                    let side = match panel {
-                        DiffPanelFocus::Old => "LEFT",
-                        _ => "RIGHT",
-                    };
-                    if start_line == end_line {
-                        result.push_str(&format!(
-                            "**{}** line {} ({})\n\n",
-                            ann.filename, start_line, side,
-                        ));
+                AnnotationTarget::LineRange {
+                    panel,
+                    start_line,
+                    end_line,
+                } => {
+                    let old = *panel == DiffPanelFocus::Old;
+                    let lines = if start_line == end_line {
+                        start_line.to_string()
                     } else {
-                        result.push_str(&format!(
-                            "**{}** lines {}-{} ({})\n\n",
-                            ann.filename, start_line, end_line, side,
-                        ));
+                        format!("{}-{}", start_line, end_line)
+                    };
+                    let side = if old { " (old version)" } else { "" };
+                    result.push_str(&format!("## {}:{}{}\n\n", ann.filename, lines, side));
+                    if let Some(snippet) = self.code_snippet(&ann.filename, old, *start_line, *end_line)
+                    {
+                        result.push_str(&snippet);
+                        result.push_str("\n\n");
                     }
                 }
             }
-
-            // Comment body
-            result.push_str(&ann.content);
-            result.push_str("\n\n");
+            result.push_str(ann.content.trim_end());
+            result.push('\n');
         }
+        result
+    }
 
-        result.trim_end().to_string()
+    /// The lines `start..=end` of one side of a file, as a fenced code block.
+    fn code_snippet(&self, filename: &str, old: bool, start: usize, end: usize) -> Option<String> {
+        const MAX_LINES: usize = 30;
+        let diff = self.file_diffs.iter().find(|d| d.filename == filename)?;
+        let content = if old { &diff.old_content } else { &diff.new_content };
+        let start = start.max(1);
+        let lines: Vec<&str> = content
+            .lines()
+            .skip(start - 1)
+            .take(end.saturating_sub(start) + 1)
+            .collect();
+        if lines.is_empty() {
+            return None;
+        }
+        let body = lines[..lines.len().min(MAX_LINES)].join("\n");
+        // A fence longer than any run of backticks in the code keeps the block whole.
+        let longest_run = body
+            .split(|c| c != '`')
+            .map(str::len)
+            .max()
+            .unwrap_or(0);
+        let fence = "`".repeat((longest_run + 1).max(3));
+        let language = std::path::Path::new(filename)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("");
+        let mut snippet = format!("{fence}{language}\n{body}\n{fence}");
+        if lines.len() > MAX_LINES {
+            snippet.push_str(&format!("\n({} more lines)", lines.len() - MAX_LINES));
+        }
+        Some(snippet)
+    }
+
+    /// Shows a short message in the footer for a few seconds.
+    pub fn set_notice(&mut self, text: impl Into<String>) {
+        self.notice = Some((text.into(), Instant::now()));
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        const NOTICE_DURATION: Duration = Duration::from_secs(3);
+        self.notice
+            .as_ref()
+            .filter(|(_, shown_at)| shown_at.elapsed() < NOTICE_DURATION)
+            .map(|(text, _)| text.as_str())
     }
 }
 pub fn adjust_scroll_to_line(
@@ -1031,6 +1079,74 @@ mod tests {
             status: FileStatus::Added,
             is_binary: false,
         }
+    }
+
+    #[test]
+    fn export_lists_comments_by_file_and_line_with_their_code() {
+        let diffs = vec![
+            FileDiff {
+                filename: "src/b.rs".to_string(),
+                old_content: "old1\nold2\n".to_string(),
+                new_content: "new1\nnew2\nnew3\n".to_string(),
+                status: FileStatus::Modified,
+                is_binary: false,
+            },
+            FileDiff {
+                filename: "a.md".to_string(),
+                old_content: String::new(),
+                new_content: "x ``` y\n".to_string(),
+                status: FileStatus::Added,
+                is_binary: false,
+            },
+        ];
+        let mut state = AppState::new(diffs, None);
+        let lines = |panel, start_line, end_line| AnnotationTarget::LineRange {
+            panel,
+            start_line,
+            end_line,
+        };
+        let mut add = |file: &str, target, text: &str| {
+            state.add_annotation(file.to_string(), target, text.to_string(), SystemTime::now());
+        };
+        add("src/b.rs", lines(DiffPanelFocus::New, 2, 3), "Rename this.");
+        add("a.md", lines(DiffPanelFocus::New, 1, 1), "Fence check.");
+        add("src/b.rs", lines(DiffPanelFocus::Old, 1, 1), "Why remove?");
+        add("a.md", AnnotationTarget::File, "Add a title.\n");
+
+        assert_eq!(
+            state.format_annotations_for_export("main...feature"),
+            "# Review comments on main...feature
+
+## a.md (whole file)
+
+Add a title.
+
+## a.md:1
+
+````md
+x ``` y
+````
+
+Fence check.
+
+## src/b.rs:1 (old version)
+
+```rs
+old1
+```
+
+Why remove?
+
+## src/b.rs:2-3
+
+```rs
+new2
+new3
+```
+
+Rename this.
+"
+        );
     }
 
     #[test]

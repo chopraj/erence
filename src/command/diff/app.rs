@@ -337,6 +337,27 @@ fn comparison_label(
     format!("{} · {}", get_current_branch(backend), local_changes)
 }
 
+/// Copies all comments to the clipboard, as a prompt for a coding agent.
+fn copy_annotations(state: &mut AppState, comparison: &str) {
+    let count = state.annotations.len();
+    if count == 0 {
+        let annotate = keymap::get()
+            .primary_label(Action::Annotate)
+            .unwrap_or_else(|| "unbound".to_string());
+        state.set_notice(format!("No comments to copy. Press {} to add one.", annotate));
+        return;
+    }
+    let text = state.format_annotations_for_export(comparison);
+    let copied = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text));
+    state.set_notice(match copied {
+        Ok(()) => {
+            let noun = if count == 1 { "comment" } else { "comments" };
+            format!("Copied {} {} to the clipboard", count, noun)
+        }
+        Err(e) => format!("Could not copy: {}", e),
+    });
+}
+
 fn run_app_internal(
     mut options: DiffOptions,
     pr_info: Option<PrInfo>,
@@ -406,7 +427,6 @@ fn run_app_internal(
     let mut annotation_editor: Option<AnnotationEditor> = None;
     let mut pending_watch_event: Option<WatchEvent> = None;
     let mut pending_events: VecDeque<Event> = VecDeque::new();
-    let mut send_annotations_on_exit = false;
     let keymap = keymap::get();
     let mut pending_keys: Vec<Key> = Vec::new();
 
@@ -534,6 +554,7 @@ fn run_app_internal(
                     state.total_removed,
                     annotation_editor.as_ref(),
                     state.hidden_files.len(),
+                    state.notice(),
                 );
                 row_offset.set(offset);
                 *rects_cell.borrow_mut() = rects;
@@ -826,16 +847,20 @@ fn run_app_internal(
                                     }
                                 }
                                 ModalResult::AnnotationCopyAll => {
-                                    // Copy all annotations to clipboard
-                                    let formatted = state.format_annotations_for_export();
-                                    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                                        let _ = clipboard.set_text(&formatted);
-                                    }
+                                    copy_annotations(&mut state, &comparison);
                                     active_modal = None;
+                                }
+                                ModalResult::AnnotationDeleteAll => {
+                                    let question = match state.annotations.len() {
+                                        1 => "Delete the comment?".to_string(),
+                                        n => format!("Delete all {} comments?", n),
+                                    };
+                                    active_modal =
+                                        Some(Modal::confirm("Delete all comments", question));
                                 }
                                 ModalResult::AnnotationExport(filename) => {
                                     // Write annotations to file
-                                    let formatted = state.format_annotations_for_export();
+                                    let formatted = state.format_annotations_for_export(&comparison);
                                     match std::fs::write(&filename, &formatted) {
                                         Ok(_) => {
                                             active_modal = None;
@@ -857,9 +882,11 @@ fn run_app_internal(
                                         }
                                     }
                                 }
+                                // The only confirm modal asks to delete all comments.
                                 ModalResult::Confirmed => {
-                                    send_annotations_on_exit = true;
-                                    break 'main;
+                                    state.annotations.clear();
+                                    state.set_notice("Deleted all comments");
+                                    active_modal = None;
                                 }
                                 ModalResult::JumpToLine {
                                     file_index,
@@ -1922,17 +1949,8 @@ fn run_app_internal(
                                 Modal::compare_picker(ComparePicker::new(backend))
                             });
                         }
-                        Some(Action::SendAnnotations) => {
-                            if !state.annotations.is_empty() {
-                                let n = state.annotations.len();
-                                let noun = if n == 1 { "annotation" } else { "annotations" };
-                                let msg = format!(
-                                    "Exit lumen and write {} {} to stdout?\n\n\
-                                     Use this to pipe feedback back to a coding agent.",
-                                    n, noun,
-                                );
-                                active_modal = Some(Modal::confirm("Send annotations", msg));
-                            }
+                        Some(Action::CopyAnnotations) => {
+                            copy_annotations(&mut state, &comparison);
                         }
                         Some(Action::Copy) => {
                             if !state.file_diffs.is_empty() {
@@ -2090,14 +2108,6 @@ fn run_app_internal(
         LeaveAlternateScreen
     )?;
     disable_raw_mode()?;
-
-    if send_annotations_on_exit {
-        let formatted = state.format_annotations_for_export();
-        let stdout = io::stdout();
-        let mut handle = stdout.lock();
-        handle.write_all(formatted.as_bytes())?;
-        handle.write_all(b"\n")?;
-    }
 
     Ok(())
 }

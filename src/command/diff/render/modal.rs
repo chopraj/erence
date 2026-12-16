@@ -100,6 +100,7 @@ pub enum ModalResult {
     AnnotationEdit { annotation_id: u64 },
     AnnotationDelete { annotation_id: u64 },
     AnnotationCopyAll,
+    AnnotationDeleteAll,
     AnnotationExport(String),
     Compare(Comparison),
 }
@@ -898,6 +899,9 @@ impl Modal {
                 Span::styled("d", Style::default().fg(t.ui.text_muted)),
                 Span::styled(" del  ", Style::default().fg(t.ui.text_muted)),
                 Span::styled("│  ", Style::default().fg(t.ui.border_unfocused)),
+                Span::styled("D", Style::default().fg(t.ui.text_muted)),
+                Span::styled(" del all  ", Style::default().fg(t.ui.text_muted)),
+                Span::styled("│  ", Style::default().fg(t.ui.border_unfocused)),
                 Span::styled("y", Style::default().fg(t.ui.text_muted)),
                 Span::styled(" copy  ", Style::default().fg(t.ui.text_muted)),
                 Span::styled("│  ", Style::default().fg(t.ui.border_unfocused)),
@@ -1296,6 +1300,7 @@ impl Modal {
                             }
                         }),
                         KeyCode::Char('y') => Some(ModalResult::AnnotationCopyAll),
+                        KeyCode::Char('D') => Some(ModalResult::AnnotationDeleteAll),
                         KeyCode::Char('o') => {
                             *export_input = Some(String::from("annotations.txt"));
                             None

@@ -22,6 +22,8 @@ pub struct FooterData<'a> {
     pub area_width: u16,
     /// Files hidden by the hide patterns.
     pub hidden_count: usize,
+    /// A short message, such as "Copied 3 comments".
+    pub notice: Option<&'a str>,
 }
 
 /// Truncates a file path by abbreviating directory names to their first character.
@@ -216,7 +218,12 @@ pub fn render_footer(frame: &mut Frame, footer_area: Rect, data: FooterData) {
                 .primary_label(action)
                 .unwrap_or_else(|| "unbound".to_string())
         };
-        let right_spans: Vec<Span> = if data.search_state.has_query() {
+        let right_spans: Vec<Span> = if let Some(notice) = data.notice {
+            vec![Span::styled(
+                format!(" {} ", notice),
+                Style::default().fg(t.ui.highlight).bg(bg),
+            )]
+        } else if data.search_state.has_query() {
             let match_count = data.search_state.match_count();
             let current_idx = data
                 .search_state

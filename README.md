@@ -206,7 +206,7 @@ Priority: CLI flag > config file > `LUMEN_THEME` env var > OS auto-detect.
 - **Hunk** — focus a hunk with `{`/`}`, press `i` to annotate the hunk
 - **File** — press `i` with no selection or hunk focus to annotate the whole file
 
-Annotated lines display a `▍` gutter indicator. Use `I` to view, edit, delete, copy, or export all annotations.
+Annotated lines display a `▍` gutter indicator. Press `Y` to copy all comments to the clipboard for a coding agent (see [Coding Agent Integrations](#coding-agent-integrations-)). Use `I` to view, edit, delete, copy, or export all annotations.
 
 #### Keybindings
 
@@ -219,6 +219,7 @@ Annotated lines display a `▍` gutter indicator. Use `I` to view, edit, delete,
 - `y`: Copy selection (or filename)
 - `i`: Annotate selection / hunk / file
 - `I`: View all annotations
+- `Y`: Copy all comments to the clipboard
 - `ctrl+h/l`: Previous/next commit (stacked mode)
 - `b`: Choose what to compare
 - `H`: Show / hide noise files
@@ -281,7 +282,7 @@ refresh = "r"
 copy = "y"
 annotate = "i"
 view_annotations = "I"
-send_annotations = "s"
+copy_annotations = "Y"
 open_in_editor = "e"
 open_in_browser = "o"            # PR mode
 compare = "b"
@@ -389,27 +390,33 @@ export LUMEN_AI_MODEL="gpt-5-mini"
 
 ## Coding Agent Integrations 🔅
 
-Use lumen as the review surface for your coding agent. When the agent finishes a turn, shell-escape to lumen, annotate the diff inline, and press `s` to send your annotations back as the agent's next prompt.
+Use erence to review your coding agent's work:
 
+1. Open the agent's changes in erence. Press `i` to comment on a selection, a hunk, or a file.
+2. Press `Y` to copy all comments to the clipboard. The footer confirms the copy.
+3. Paste the comments into the agent.
+4. To start the next round with no comments, press `I`, then `D`, then `Enter`.
+
+The copied text is sorted by file and line. Each comment names its file and lines and shows the code that it is about:
+
+````markdown
+# Review comments on main...feature + uncommitted
+
+## src/app.rs:120-121
+
+```rs
+let x = load();
+let y = x.clone();
 ```
-agent finishes turn → !lumen diff → annotate → press `s`
-→ stdout returns to the agent → agent fixes your notes
-```
 
-The mechanics are just stdin/stdout — no plugins, no extensions:
+Rename x and y. Do not clone here.
 
-- `s` in the diff TUI opens a confirmation modal. On `Enter`, lumen exits and writes the formatted annotations to stdout (the same text `y` copies to your clipboard).
-- The TUI auto-routes to `/dev/tty` when stdout is captured, so the agent receives clean text — no escape codes.
+## README.md (whole file)
 
-Works with anything that has a shell-escape:
+Add the new flag to the usage section.
+````
 
-| Agent | How to trigger |
-|-------|----------------|
-| Claude Code | `!lumen diff` |
-| Codex | `!lumen diff` |
-| Any agent with shell access | `lumen diff` from a tool/bash call |
-
-Annotate with `i` (selection / hunk / file), press `s` → `Enter` to send. Press `q` to dismiss without sending.
+A comment on the old side of the diff says `(old version)` after the line numbers.
 
 ## Advanced Configuration 🔅
 

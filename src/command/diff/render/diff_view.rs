@@ -1300,6 +1300,7 @@ pub fn render_diff(
     total_removed: usize,
     editor: Option<&AnnotationEditor>,
     hidden_count: usize,
+    notice: Option<&str>,
 ) -> (usize, Vec<(usize, usize)>, Vec<(u64, Rect)>, Option<Rect>) {
     let area = frame.area();
     let t = theme::get();
@@ -1405,6 +1406,7 @@ pub fn render_diff(
                 search_state,
                 area_width: area.width,
                 hidden_count,
+                notice,
             },
         );
         return (0, Vec::new(), Vec::new(), None);
@@ -2409,6 +2411,7 @@ pub fn render_diff(
             search_state,
             area_width: area.width,
             hidden_count,
+            notice,
         },
     );
 
