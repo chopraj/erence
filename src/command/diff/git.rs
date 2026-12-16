@@ -580,6 +580,7 @@ mod tests {
         let mut options = DiffOptions {
             staged: true,
             unstaged: false,
+            pick: false,
             reference: None,
             pr: None,
             detect_pr: false,
@@ -656,6 +657,7 @@ mod tests {
         let options = super::super::DiffOptions {
             staged: false,
             unstaged: false,
+            pick: false,
             reference: None,
             pr: None,
             detect_pr: false,
@@ -728,6 +730,7 @@ mod tests {
         let options = super::super::DiffOptions {
             staged: false,
             unstaged: false,
+            pick: false,
             reference: Some(crate::commit_reference::CommitReference::RangeToWorkingTree {
                 from: "HEAD~1".to_string(),
             }),

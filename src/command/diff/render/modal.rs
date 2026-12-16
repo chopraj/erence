@@ -4,6 +4,7 @@ use ratatui::{
     widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState},
 };
 
+use crate::command::diff::compare::{ComparePicker, Comparison, PickerResult};
 use crate::command::diff::global_search::{GlobalSearchState, LineChange};
 use crate::command::diff::render::diff_view::expand_tabs_in_spans;
 use crate::command::diff::search::MatchPanel;
@@ -74,6 +75,7 @@ pub enum ModalContent {
         title: String,
         state: Box<GlobalSearchState>,
     },
+    ComparePicker(Box<ComparePicker>),
 }
 
 pub struct Modal {
@@ -99,6 +101,7 @@ pub enum ModalResult {
     AnnotationDelete { annotation_id: u64 },
     AnnotationCopyAll,
     AnnotationExport(String),
+    Compare(Comparison),
 }
 
 impl Modal {
@@ -157,6 +160,12 @@ impl Modal {
                 query: String::new(),
                 selected: 0,
             },
+        }
+    }
+
+    pub fn compare_picker(picker: ComparePicker) -> Self {
+        Self {
+            content: ModalContent::ComparePicker(Box::new(picker)),
         }
     }
 
@@ -244,6 +253,7 @@ impl Modal {
                 let height = (items_count + extra + 2).min(area.height * 80 / 100).max(8);
                 (width, height)
             }
+            ModalContent::ComparePicker(picker) => picker.size(area),
             // Handled above with its own near-fullscreen layout.
             ModalContent::GlobalSearch { .. } => unreachable!(),
         };
@@ -298,6 +308,7 @@ impl Modal {
             } => {
                 self.render_annotations(frame, modal_area, title, items, *selected, export_input.as_deref(), error_message.as_deref());
             }
+            ModalContent::ComparePicker(picker) => picker.render(frame, modal_area),
             ModalContent::GlobalSearch { .. } => unreachable!(),
         }
     }
@@ -1027,6 +1038,7 @@ impl Modal {
             ModalContent::FilePicker { .. }
                 | ModalContent::Annotations { .. }
                 | ModalContent::GlobalSearch { .. }
+                | ModalContent::ComparePicker(_)
         ) {
             // Close on Esc, q, or Ctrl+C
             if key.code == KeyCode::Esc
@@ -1038,6 +1050,10 @@ impl Modal {
         }
 
         match &mut self.content {
+            ModalContent::ComparePicker(picker) => match picker.handle_input(key)? {
+                PickerResult::Close => Some(ModalResult::Dismissed),
+                PickerResult::Pick(comparison) => Some(ModalResult::Compare(comparison)),
+            },
             ModalContent::Info { .. } => {
                 // Any key closes info modal
                 if key.code == KeyCode::Enter {
@@ -1406,7 +1422,7 @@ impl Modal {
     }
 }
 
-fn fuzzy_match(text: &str, pattern: &str) -> bool {
+pub(crate) fn fuzzy_match(text: &str, pattern: &str) -> bool {
     if pattern.is_empty() {
         return true;
     }

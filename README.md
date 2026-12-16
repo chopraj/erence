@@ -4,7 +4,7 @@
 
 A fast terminal diff viewer and code review TUI, written in Rust.
 
-> **erence** is a fork of [lumen](https://github.com/jnsahaj/lumen). It installs as `erence` (for example `erence diff`), so it can sit next to an upstream `lumen` install. It adds [custom keybindings](#custom-keybindings). Install it with `cargo install --path .`.
+> **erence** is a fork of [lumen](https://github.com/jnsahaj/lumen). It installs as `erence` (for example `erence diff`), so it can sit next to an upstream `lumen` install. It adds [custom keybindings](#custom-keybindings), a [compare picker](#compare-picker), and `--staged`/`--unstaged` views. Install it with `cargo install --path .`.
 
 [![Crates.io Total Downloads](https://img.shields.io/crates/d/lumen?label=downloads%20%40crates.io)](https://crates.io/crates/lumen)
 [![GitHub Releases](https://img.shields.io/github/downloads/jnsahaj/lumen/total?label=dowloads%20%40releases)](https://github.com/jnsahaj/lumen/releases)
@@ -81,6 +81,9 @@ lumen diff --staged # --cached is an alias
 # View unstaged tracked changes only (index vs working tree; Git only)
 lumen diff --unstaged
 
+# Pick what to compare from a list (also: press b in the viewer)
+lumen diff --pick
+
 # View changes for a specific commit
 lumen diff HEAD~1
 
@@ -112,6 +115,17 @@ lumen diff --wrap
 
 `--staged` and `--unstaged` are mutually exclusive and cannot be combined with
 commit references, PR modes, or `--stacked`. Both support `--file` and `--watch`.
+
+#### Compare picker
+
+Press `b` in the viewer (or start with `--pick`) to choose what to compare. Type to filter the list.
+
+- **Uncommitted changes**, **Staged changes** and **Unstaged changes** switch the view at once.
+- A **branch** asks for a base next. The default branch (`origin/HEAD`, `main` or `master`) comes first. The viewer then shows `base...branch`: the changes on the branch since it left the base.
+- Branches are listed newest first: local branches, then remote branches. A remote branch at the same commit as its local branch is hidden.
+- `esc` goes back one step, then closes the picker.
+
+The footer always shows what you compare, for example `feature · unstaged` or `main...feature`. The picker does not work in PR or stacked mode.
 
 #### Stacked Diff Mode
 
@@ -184,6 +198,7 @@ Annotated lines display a `▍` gutter indicator. Use `I` to view, edit, delete,
 - `i`: Annotate selection / hunk / file
 - `I`: View all annotations
 - `ctrl+h/l`: Previous/next commit (stacked mode)
+- `b`: Choose what to compare
 - `?`: Show all keybindings
 
 #### Custom keybindings
@@ -246,6 +261,7 @@ view_annotations = "I"
 send_annotations = "s"
 open_in_editor = "e"
 open_in_browser = "o"            # PR mode
+compare = "b"
 help = "?"
 ```
 

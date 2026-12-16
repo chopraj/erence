@@ -120,6 +120,10 @@ pub enum Commands {
         #[arg(long, conflicts_with_all = ["staged", "reference", "pr", "detect_pr", "stacked"])]
         unstaged: bool,
 
+        /// Open the compare picker at start, to choose a branch or staged/unstaged changes
+        #[arg(long, conflicts_with_all = ["pr", "detect_pr", "stacked"])]
+        pick: bool,
+
         /// View a GitHub pull request (number or URL)
         #[arg(long)]
         pr: Option<String>,

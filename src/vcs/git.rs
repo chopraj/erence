@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use git2::{Commit, DiffFormat, DiffOptions, Repository, StatusOptions, Time, Tree};
+use git2::{BranchType, Commit, DiffFormat, DiffOptions, Repository, StatusOptions, Time, Tree};
 
-use super::backend::{CommitInfo, StackedCommitInfo, VcsBackend, VcsError};
+use super::backend::{BranchInfo, CommitInfo, StackedCommitInfo, VcsBackend, VcsError};
 
 /// Format a duration in seconds as relative time (e.g., "2 hours ago").
 fn format_relative_time(secs_ago: i64) -> String {
@@ -519,6 +519,56 @@ impl VcsBackend for GitBackend {
                     .and_then(|p| p.to_str().map(String::from))
             })
             .collect())
+    }
+
+    fn list_branches(&self) -> Result<Vec<BranchInfo>, VcsError> {
+        let branches = self
+            .repo
+            .branches(None)
+            .map_err(|e| VcsError::Other(e.to_string()))?;
+        let mut result = Vec::new();
+        for item in branches {
+            let (branch, kind) = item.map_err(|e| VcsError::Other(e.to_string()))?;
+            let Some(name) = branch.name().ok().flatten() else {
+                continue;
+            };
+            // origin/HEAD only points at another remote branch.
+            if kind == BranchType::Remote && name.ends_with("/HEAD") {
+                continue;
+            }
+            let Ok(commit) = branch.get().peel_to_commit() else {
+                continue;
+            };
+            result.push(BranchInfo {
+                name: name.to_string(),
+                is_remote: kind == BranchType::Remote,
+                is_head: branch.is_head(),
+                commit_id: commit.id().to_string(),
+                summary: commit.summary().unwrap_or("").to_string(),
+                time: commit.time().seconds(),
+            });
+        }
+        result.sort_by_key(|b| std::cmp::Reverse(b.time));
+        Ok(result)
+    }
+
+    fn default_branch(&self) -> Option<String> {
+        let has_local = |name: &str| self.repo.find_branch(name, BranchType::Local).is_ok();
+        if let Ok(origin_head) = self.repo.find_reference("refs/remotes/origin/HEAD") {
+            if let Some(remote) = origin_head
+                .symbolic_target()
+                .and_then(|target| target.strip_prefix("refs/remotes/"))
+            {
+                return match remote.strip_prefix("origin/") {
+                    Some(local) if has_local(local) => Some(local.to_string()),
+                    _ => Some(remote.to_string()),
+                };
+            }
+        }
+        ["main", "master"]
+            .into_iter()
+            .find(|name| has_local(name))
+            .map(String::from)
     }
 
     fn get_index_file_content(&self, path: &Path) -> Result<String, VcsError> {
@@ -1384,6 +1434,41 @@ mod tests {
             .expect("should succeed on clean tree");
 
         assert!(files.is_empty(), "clean tree should return empty vec");
+    }
+
+    #[test]
+    fn test_list_branches_and_default_branch() {
+        let repo = RepoGuard::new();
+        let backend = GitBackend::from_cwd().expect("should open repo");
+        let raw = Repository::open(&repo.dir).expect("open repo");
+        let head = raw.head().unwrap().peel_to_commit().unwrap();
+        raw.branch("trunk", &head, false).unwrap();
+        raw.reference("refs/remotes/origin/trunk", head.id(), false, "test")
+            .unwrap();
+        raw.reference_symbolic(
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/trunk",
+            false,
+            "test",
+        )
+        .unwrap();
+
+        let branches = backend.list_branches().expect("should list branches");
+        let names: Vec<&str> = branches.iter().map(|b| b.name.as_str()).collect();
+        assert!(names.contains(&"trunk"), "{:?}", names);
+        assert!(names.contains(&"origin/trunk"), "{:?}", names);
+        assert!(!names.iter().any(|n| n.ends_with("/HEAD")), "{:?}", names);
+        assert_eq!(branches.iter().filter(|b| b.is_head).count(), 1);
+        let remote = branches.iter().find(|b| b.name == "origin/trunk").unwrap();
+        assert!(remote.is_remote);
+        assert_eq!(remote.summary, "init");
+
+        assert_eq!(backend.default_branch().as_deref(), Some("trunk"));
+        raw.find_branch("trunk", BranchType::Local)
+            .unwrap()
+            .delete()
+            .unwrap();
+        assert_eq!(backend.default_branch().as_deref(), Some("origin/trunk"));
     }
 
     #[test]

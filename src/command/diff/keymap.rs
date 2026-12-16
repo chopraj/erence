@@ -54,6 +54,7 @@ pub enum Action {
     SendAnnotations,
     OpenInEditor,
     OpenInBrowser,
+    Compare,
     Help,
 }
 
@@ -100,6 +101,7 @@ const ACTIONS: &[(Action, &str, &[&str])] = &[
     (Action::SendAnnotations, "send_annotations", &["s"]),
     (Action::OpenInEditor, "open_in_editor", &["e"]),
     (Action::OpenInBrowser, "open_in_browser", &["o"]),
+    (Action::Compare, "compare", &["b"]),
     (Action::Help, "help", &["?"]),
 ];
 
@@ -459,6 +461,7 @@ impl Keymap {
                     row(&[NextFile, PrevFile], "Next / previous file"),
                     row(&[HalfPageDown, HalfPageUp], "Scroll half page down / up"),
                     row(&[FilePicker], "Open file picker"),
+                    row(&[Compare], "Choose what to compare"),
                     row(&[Refresh], "Refresh diff / PR"),
                     row(&[OpenInEditor], "Edit file (at hunk line if focused)"),
                     row(&[OpenInBrowser], "Open file in browser (PR mode)"),

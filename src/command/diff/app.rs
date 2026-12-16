@@ -36,6 +36,7 @@ fn open_tui_writer() -> io::Result<Box<dyn Write + Send>> {
 }
 
 use super::annotation::{AnnotationEditor, AnnotationEditorResult};
+use super::compare::ComparePicker;
 use super::coordinates::{extract_selected_text, PanelLayout};
 use super::git::{
     get_current_branch, load_file_diffs, load_pr_file_diffs, load_single_commit_diffs,
@@ -294,23 +295,9 @@ fn sync_viewed_files_from_github(pr_info: &PrInfo, state: &mut AppState) {
     }
 }
 
-fn run_app_internal(
-    options: DiffOptions,
-    pr_info: Option<PrInfo>,
-    file_diffs: Vec<super::types::FileDiff>,
-    stacked_commits: Option<Vec<StackedCommitInfo>>,
-    backend: &dyn VcsBackend,
-) -> io::Result<()> {
-    theme::init(options.theme.as_deref());
-    highlight::init();
-
-    // Initialize state before TUI so we can sync viewed files
-    let mut state = AppState::new(file_diffs, options.focus.as_deref());
-    state.settings.wrap = options.wrap;
-    state.set_vcs_name(backend.name());
-
-    // Set diff reference for annotation export context
-    let diff_ref_str = if let Some(pr) = &pr_info {
+/// The diff reference that heads an annotation export.
+fn diff_reference(options: &DiffOptions, pr_info: Option<&PrInfo>) -> Option<String> {
+    if let Some(pr) = pr_info {
         Some(format!(
             "PR #{} ({}...{})",
             pr.number, pr.base_ref, pr.head_ref
@@ -326,8 +313,44 @@ fn run_app_internal(
             CommitReference::TripleDots { from, to } => format!("{}...{}", from, to),
             CommitReference::RangeToWorkingTree { from } => format!("{}..-", from),
         })
+    }
+}
+
+/// Says what the viewer compares, for the footer and the empty state.
+fn comparison_label(
+    options: &DiffOptions,
+    diff_reference: Option<&str>,
+    backend: &dyn VcsBackend,
+) -> String {
+    let local_changes = if options.staged {
+        "staged"
+    } else if options.unstaged {
+        "unstaged"
+    } else if let Some(reference) = diff_reference {
+        return reference.to_string();
+    } else {
+        "uncommitted"
     };
-    state.set_diff_reference(diff_ref_str);
+    format!("{} · {}", get_current_branch(backend), local_changes)
+}
+
+fn run_app_internal(
+    mut options: DiffOptions,
+    pr_info: Option<PrInfo>,
+    file_diffs: Vec<super::types::FileDiff>,
+    stacked_commits: Option<Vec<StackedCommitInfo>>,
+    backend: &dyn VcsBackend,
+) -> io::Result<()> {
+    theme::init(options.theme.as_deref());
+    highlight::init();
+
+    // Initialize state before TUI so we can sync viewed files
+    let mut state = AppState::new(file_diffs, options.focus.as_deref());
+    state.settings.wrap = options.wrap;
+    state.set_vcs_name(backend.name());
+
+    // Set diff reference for annotation export context
+    state.set_diff_reference(diff_reference(&options, pr_info.as_ref()));
 
     // Initialize stacked mode if commits were provided
     if let Some(commits) = stacked_commits {
@@ -374,7 +397,9 @@ fn run_app_internal(
         (None, None)
     };
 
-    let mut active_modal: Option<Modal> = None;
+    let mut active_modal: Option<Modal> = options
+        .pick
+        .then(|| Modal::compare_picker(ComparePicker::new(backend)));
     let mut annotation_editor: Option<AnnotationEditor> = None;
     let mut pending_watch_event: Option<WatchEvent> = None;
     let mut pending_events: VecDeque<Event> = VecDeque::new();
@@ -418,9 +443,15 @@ fn run_app_internal(
             }
         }
 
+        let comparison = comparison_label(&options, state.diff_reference.as_deref(), backend);
         if state.file_diffs.is_empty() {
+            let compare_key = if pr_info.is_none() && !state.stacked_mode {
+                keymap.primary_label(Action::Compare)
+            } else {
+                None
+            };
             terminal.draw(|frame| {
-                render_empty_state(frame, state.watching);
+                render_empty_state(frame, state.watching, &comparison, compare_key.as_deref());
                 if let Some(ref modal) = active_modal {
                     modal.render(frame);
                 }
@@ -441,8 +472,7 @@ fn run_app_internal(
                 .viewed_hunks
                 .get(&diff.filename)
                 .unwrap_or(&empty_viewed_hunks);
-            let branch_fallback = get_current_branch(backend);
-            let commit_ref = state.diff_reference.as_deref().unwrap_or(&branch_fallback);
+            let commit_ref = comparison.as_str();
             let row_offset = std::cell::Cell::new(0usize);
             let gaps_cell = std::cell::RefCell::new(Vec::new());
             let rects_cell = std::cell::RefCell::new(Vec::new());
@@ -849,6 +879,26 @@ fn run_app_internal(
                                     let vh = terminal.size()?.height.saturating_sub(5) as usize;
                                     let max_scroll = sbs_len.saturating_sub(vh) as u16;
                                     state.scroll = (sbs_line_index as u16).min(max_scroll);
+                                    active_modal = None;
+                                }
+                                ModalResult::Compare(comparison) => {
+                                    comparison.apply(&mut options);
+                                    state.set_diff_reference(diff_reference(&options, None));
+                                    // Viewed marks belong to the diff that was on screen.
+                                    state.viewed_files.clear();
+                                    state.viewed_hunks.clear();
+                                    state.reload(load_file_diffs(&options, backend), None);
+                                    if !state.file_diffs.is_empty() {
+                                        state.select_file(state.current_file);
+                                        if let Some(idx) =
+                                            state.sidebar_visible_index_for_file(state.current_file)
+                                        {
+                                            state.sidebar_selected = idx;
+                                            let visible_height =
+                                                terminal.size()?.height.saturating_sub(5) as usize;
+                                            ensure_sidebar_visible(&mut state, visible_height);
+                                        }
+                                    }
                                     active_modal = None;
                                 }
                                 ModalResult::Dismissed | ModalResult::Selected(_, _) => {
@@ -1846,6 +1896,16 @@ fn run_app_internal(
                         }
                         Some(Action::Refresh) => {
                             state.needs_reload = true;
+                        }
+                        Some(Action::Compare) => {
+                            active_modal = Some(if pr_info.is_some() || state.stacked_mode {
+                                Modal::info(
+                                    "Compare",
+                                    "The compare picker does not work in PR or stacked mode.",
+                                )
+                            } else {
+                                Modal::compare_picker(ComparePicker::new(backend))
+                            });
                         }
                         Some(Action::SendAnnotations) => {
                             if !state.annotations.is_empty() {

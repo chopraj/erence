@@ -939,13 +939,22 @@ impl DiffLineStyle {
     }
 }
 
-pub fn render_empty_state(frame: &mut Frame, watching: bool) {
+pub fn render_empty_state(
+    frame: &mut Frame,
+    watching: bool,
+    comparison: &str,
+    compare_key: Option<&str>,
+) {
     let watch_hint = if watching {
         " (watching for changes...)"
     } else {
         ""
     };
-    let msg = Paragraph::new(format!("No changes detected.{}", watch_hint))
+    let mut text = format!("No changes in {}.{}", comparison, watch_hint);
+    if let Some(key) = compare_key {
+        text.push_str(&format!("\n\nPress {} to choose what to compare.", key));
+    }
+    let msg = Paragraph::new(text)
         .block(Block::default().title(" Git Review ").borders(Borders::ALL));
     frame.render_widget(msg, frame.area());
 }

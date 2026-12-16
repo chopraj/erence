@@ -38,6 +38,20 @@ pub struct StackedCommitInfo {
     pub summary: String,
 }
 
+/// A branch that the compare picker can offer.
+#[derive(Clone, Debug)]
+pub struct BranchInfo {
+    /// "main" for a local branch, "origin/main" for a remote one.
+    pub name: String,
+    pub is_remote: bool,
+    /// The branch that is checked out.
+    pub is_head: bool,
+    pub commit_id: String,
+    pub summary: String,
+    /// Commit time, in seconds since the Unix epoch.
+    pub time: i64,
+}
+
 /// Information about a commit from any VCS.
 #[derive(Debug, Clone)]
 #[allow(dead_code)] // Fields used by git_entity::Commit::from_commit_info
@@ -104,6 +118,16 @@ pub trait VcsBackend {
     /// Get stage-zero file content from the current index.
     fn get_index_file_content(&self, _path: &Path) -> Result<String, VcsError> {
         Err(VcsError::Other(format!("{} has no staging area", self.name())))
+    }
+
+    /// Local and remote branches, newest commit first.
+    fn list_branches(&self) -> Result<Vec<BranchInfo>, VcsError> {
+        Ok(Vec::new())
+    }
+
+    /// The branch that feature branches most likely start from.
+    fn default_branch(&self) -> Option<String> {
+        None
     }
 
     /// Get the merge base (common ancestor) of two refs.

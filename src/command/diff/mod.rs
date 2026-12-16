@@ -1,5 +1,6 @@
 mod annotation;
 mod app;
+mod compare;
 mod context;
 mod coordinates;
 mod diff_algo;
@@ -29,6 +30,8 @@ use crate::vcs::VcsBackend;
 pub struct DiffOptions {
     pub staged: bool,
     pub unstaged: bool,
+    /// Open the compare picker at start.
+    pub pick: bool,
     pub reference: Option<CommitReference>,
     pub pr: Option<String>,
     pub detect_pr: bool,

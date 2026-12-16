@@ -125,6 +125,7 @@ async fn run() -> Result<(), LumenError> {
         Commands::Diff {
             staged,
             unstaged,
+            pick,
             reference,
             pr,
             detect_pr,
@@ -139,6 +140,7 @@ async fn run() -> Result<(), LumenError> {
             let options = command::diff::DiffOptions {
                 staged,
                 unstaged,
+                pick,
                 reference,
                 pr,
                 detect_pr,
