@@ -469,7 +469,8 @@ fn run_app_internal(
     let mut explorer: Option<Explorer> = None;
     let mut pending_watch_event: Option<WatchEvent> = None;
     let mut pending_events: VecDeque<Event> = VecDeque::new();
-    let keymap = keymap::get();
+    let desktop_keys = keymap::get();
+    let mobile_keys = desktop_keys.for_mobile();
     let mut pending_keys: Vec<Key> = Vec::new();
 
     let mut checkpoint = Checkpoint::default();
@@ -564,6 +565,7 @@ fn run_app_internal(
         activity.update(&state, &checkpoint);
         let size = terminal.size()?;
         state.configure_layout(size.width, &options);
+        let keymap = if state.settings.mobile { &mobile_keys } else { desktop_keys };
         let dimensions = (size, state.show_sidebar, state.diff_layout);
         if last_size != Some(dimensions) {
             ensure_sidebar_visible(&mut state, size.height.saturating_sub(5).max(1) as usize);

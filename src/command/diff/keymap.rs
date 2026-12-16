@@ -2,7 +2,7 @@
 //! `[diff]` table in `keybindings.toml` replaces the keys of each action it
 //! names. See "Custom keybindings" in the README for the file format.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -323,6 +323,7 @@ enum KeyList {
 #[derive(Debug)]
 pub struct Keymap {
     bindings: Vec<Binding>,
+    overridden: HashSet<Action>,
 }
 
 impl Keymap {
@@ -400,7 +401,36 @@ impl Keymap {
                 ));
             }
         }
-        Ok(Self { bindings })
+        Ok(Self {
+            bindings,
+            overridden: overrides.keys().copied().collect(),
+        })
+    }
+
+    /// Extra one-handed shortcuts must respect both explicit unbindings and
+    /// the first key of any configured sequence.
+    pub fn for_mobile(&self) -> Self {
+        use Action::*;
+        let mut bindings = self.bindings.clone();
+        for (action, key) in [
+            (FilePicker, 'f'),
+            (PrevFile, 'a'),
+            (NextFile, 's'),
+            (PrevHunk, 'z'),
+            (NextHunk, 'x'),
+        ] {
+            if self.overridden.contains(&action) {
+                continue;
+            }
+            let binding = Binding {
+                action,
+                keys: vec![Key::from_event(&KeyEvent::from(KeyCode::Char(key)))],
+            };
+            if !bindings.iter().any(|b| b.keys.starts_with(&binding.keys)) {
+                bindings.insert(0, binding);
+            }
+        }
+        Self { bindings, overridden: self.overridden.clone() }
     }
 
     /// Adds `key` to the keys typed so far. Returns the actions bound to the
@@ -591,6 +621,19 @@ mod tests {
             actions = press(keymap, &mut pending, part);
         }
         actions
+    }
+
+    #[test]
+    fn mobile_shortcuts_respect_custom_bindings_sequences_and_unbinds() {
+        let base = Keymap::from_toml("[diff]\ncompare='f g'\nprev_file=[]\nnext_hunk='p'").unwrap();
+        let mobile = base.for_mobile();
+        assert_eq!(actions_for(&mobile, "f g"), vec![Action::Compare]);
+        assert!(actions_for(&mobile, "a").is_empty());
+        assert!(actions_for(&mobile, "x").is_empty());
+        assert_eq!(actions_for(&mobile, "s"), vec![Action::NextFile]);
+        assert_eq!(actions_for(&mobile, "ctrl+j"), vec![Action::NextFile]);
+        assert_eq!(actions_for(&mobile, "z"), vec![Action::PrevHunk]);
+        assert!(actions_for(&base, "s").is_empty());
     }
 
     #[test]
