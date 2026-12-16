@@ -1,12 +1,12 @@
 [package]
-name = "lumen"
+name = "erence"
 version = "2.32.0"
 edition = "2021"
 license = "MIT"
 description = "lumen is a command-line tool that uses AI to generate commit messages, summarise git diffs or past commits, and more."
 keywords = ["cli", "terminal", "ai", "git", "commit"]
 categories = ["command-line-interface", "command-line-utilities"]
-repository = "https://github.com/jnsahaj/lumen"
+repository = "https://github.com/chopraj/erence"
 
 [dependencies]
 clap = { version = "4.4", features = ["derive", "env"] }
@@ -58,6 +58,7 @@ chrono = { version = "0.4", optional = true }
 pollster = { version = "0.4", optional = true }
 futures = { version = "0.3", optional = true }
 terminal-light = "1.8.0"
+toml = "1.2.3"
 
 [features]
 default = ["jj"]

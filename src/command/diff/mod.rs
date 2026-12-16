@@ -6,6 +6,7 @@ mod diff_algo;
 pub mod git;
 mod global_search;
 pub mod highlight;
+pub(crate) mod keymap;
 mod render;
 mod search;
 mod state;
@@ -339,6 +340,11 @@ fn detect_current_branch_pr() -> Result<String, String> {
 }
 
 pub fn run_diff_ui(mut options: DiffOptions, backend: &dyn VcsBackend) -> io::Result<()> {
+    if let Err(e) = keymap::init() {
+        eprintln!("\x1b[91merror:\x1b[0m {}", e);
+        process::exit(1);
+    }
+
     // Resolve --detect-pr into options.pr
     if options.detect_pr && options.pr.is_none() {
         let mut spinner = Spinner::new(

@@ -4,6 +4,8 @@
 
 A fast terminal diff viewer and code review TUI, written in Rust.
 
+> **erence** is a fork of [lumen](https://github.com/jnsahaj/lumen). It installs as `erence` (for example `erence diff`), so it can sit next to an upstream `lumen` install. It adds [custom keybindings](#custom-keybindings). Install it with `cargo install --path .`.
+
 [![Crates.io Total Downloads](https://img.shields.io/crates/d/lumen?label=downloads%20%40crates.io)](https://crates.io/crates/lumen)
 [![GitHub Releases](https://img.shields.io/github/downloads/jnsahaj/lumen/total?label=dowloads%20%40releases)](https://github.com/jnsahaj/lumen/releases)
 ![GitHub License](https://img.shields.io/github/license/jnsahaj/lumen)
@@ -174,6 +176,71 @@ Annotated lines display a `▍` gutter indicator. Use `I` to view, edit, delete,
 - `I`: View all annotations
 - `ctrl+h/l`: Previous/next commit (stacked mode)
 - `?`: Show all keybindings
+
+#### Custom keybindings
+
+Put a `[diff]` table in `~/.config/erence/keybindings.toml` (or `$XDG_CONFIG_HOME/erence/keybindings.toml`). Each entry replaces all keys of one action. Actions you leave out keep their defaults.
+
+```toml
+[diff]
+next_file = ["J", "ctrl+j"]   # one key or a list of keys
+prev_file = "K"
+scroll_to_top = ["home", "g g"] # "g g" is a sequence: g, then g
+toggle_watch = []               # an empty list unbinds the action
+```
+
+Key syntax: a character (`j`, `J`, `?`, `{`), or a name: `space`, `enter`, `esc`, `tab`, `backspace`, `delete`, `insert`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `f1`–`f12`. Add modifiers with `ctrl+`, `alt+`, `shift+` or `super+`. `shift+j` is the same key as `J`. Separate keys with spaces to make a sequence.
+
+When you give an action a key that another action has by default, that other action loses the key. `cancel`, `next_match` and `prev_match` keep theirs, because they only apply while a search or selection is active. A key that two of your entries share, or a sequence that starts with another key of yours, is an error. erence stops and names the clash.
+
+Press `?` in the viewer to see the keys in effect. These are the actions and their defaults:
+
+```toml
+[diff]
+cancel = ["esc", "ctrl+c"]       # clear the selection, then the search
+next_match = ["n", "down"]       # only while a search is active
+prev_match = ["N", "up"]         # only while a search is active
+quit = ["q", "esc", "ctrl+c"]
+focus_sidebar = "1"
+focus_diff = "2"
+toggle_sidebar = "tab"
+next_file = "ctrl+j"
+prev_file = "ctrl+k"
+next_commit = "ctrl+l"           # stacked mode
+prev_commit = "ctrl+h"           # stacked mode
+half_page_down = "ctrl+d"
+half_page_up = "ctrl+u"
+page_down = "pagedown"
+page_up = "pageup"
+move_down = ["j", "down"]
+move_up = ["k", "up"]
+scroll_left = ["h", "left"]
+scroll_right = ["l", "right"]
+scroll_to_top = "g g"
+scroll_to_bottom = "G"
+open = "enter"                   # sidebar: open file / toggle directory
+toggle_viewed = "space"
+next_hunk = "}"
+prev_hunk = "{"
+toggle_hunk_viewed = "m"
+toggle_new_fullscreen = "]"
+toggle_old_fullscreen = "["
+reset_fullscreen = "="
+file_picker = "ctrl+p"
+search = "/"
+global_search = "ctrl+f"
+toggle_watch = "w"
+refresh = "r"
+copy = "y"
+annotate = "i"
+view_annotations = "I"
+send_annotations = "s"
+open_in_editor = "e"
+open_in_browser = "o"            # PR mode
+help = "?"
+```
+
+Keys inside pop-ups (file picker, search input, annotation editor) are not configurable yet.
 
 ## AI Features 🔅
 

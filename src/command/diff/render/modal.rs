@@ -12,7 +12,7 @@ use crate::command::diff::theme;
 
 #[derive(Clone)]
 pub struct KeyBind {
-    pub key: &'static str,
+    pub key: String,
     pub description: &'static str,
 }
 

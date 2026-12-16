@@ -41,11 +41,12 @@ use super::git::{
     get_current_branch, load_file_diffs, load_pr_file_diffs, load_single_commit_diffs,
 };
 use super::highlight;
+use super::keymap::{self, Action, Key};
 use super::render::{
-    render_diff, render_empty_state, truncate_path, FilePickerItem, KeyBind, KeyBindSection, Modal,
-    ModalContent, ModalFileStatus, ModalResult,
+    render_diff, render_empty_state, truncate_path, FilePickerItem, Modal, ModalContent,
+    ModalFileStatus, ModalResult,
 };
-use super::state::{adjust_scroll_for_hunk, adjust_scroll_to_line, AppState, PendingKey};
+use super::state::{adjust_scroll_for_hunk, adjust_scroll_to_line, AppState};
 use super::theme;
 use super::types::{
     ChangeType, CursorPosition, DiffFullscreen, DiffPanelFocus, FileStatus, FocusedPanel,
@@ -374,6 +375,8 @@ fn run_app_internal(
     let mut pending_watch_event: Option<WatchEvent> = None;
     let mut pending_events: VecDeque<Event> = VecDeque::new();
     let mut send_annotations_on_exit = false;
+    let keymap = keymap::get();
+    let mut pending_keys: Vec<Key> = Vec::new();
 
     'main: loop {
         if let Some(ref rx) = watch_rx {
@@ -1239,32 +1242,32 @@ fn run_app_internal(
                     }
                 }
                 Event::Key(key) if key.kind == KeyEventKind::Press && active_modal.is_none() => {
-                    if key.code != KeyCode::Char('g') {
-                        state.pending_key = PendingKey::None;
-                    }
                     state.show_selection_tooltip = false;
-                    match key.code {
-                        KeyCode::Esc | KeyCode::Char('c')
-                            if (key.code == KeyCode::Esc
-                                || key.modifiers.contains(KeyModifiers::CONTROL))
-                                && state.selection.is_active() =>
-                        {
-                            // First priority: clear selection
-                            state.clear_selection();
+                    let action = keymap
+                        .feed(&mut pending_keys, Key::from_event(&key))
+                        .into_iter()
+                        .find(|action| match action {
+                            Action::Cancel => {
+                                state.selection.is_active() || state.search_state.has_query()
+                            }
+                            Action::NextMatch | Action::PrevMatch => {
+                                state.search_state.has_query()
+                                    && state.focused_panel == FocusedPanel::DiffView
+                            }
+                            _ => true,
+                        });
+                    match action {
+                        Some(Action::Cancel) => {
+                            // Clear the selection first, then the search.
+                            if state.selection.is_active() {
+                                state.clear_selection();
+                            } else {
+                                state.search_state.clear();
+                                state.mark_search_dirty();
+                            }
                         }
-                        KeyCode::Esc | KeyCode::Char('c')
-                            if (key.code == KeyCode::Esc
-                                || key.modifiers.contains(KeyModifiers::CONTROL))
-                                && state.search_state.has_query() =>
-                        {
-                            state.search_state.clear();
-                            state.mark_search_dirty();
-                        }
-                        KeyCode::Char('q') | KeyCode::Esc => break 'main,
-                        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                            break 'main
-                        }
-                        KeyCode::Char('1') => {
+                        Some(Action::Quit) => break 'main,
+                        Some(Action::FocusSidebar) => {
                             state.focused_panel = FocusedPanel::Sidebar;
                             state.show_sidebar = true;
                             if !matches!(
@@ -1278,16 +1281,16 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char('2') => {
+                        Some(Action::FocusDiff) => {
                             state.focused_panel = FocusedPanel::DiffView;
                         }
-                        KeyCode::Tab => {
+                        Some(Action::ToggleSidebar) => {
                             state.show_sidebar = !state.show_sidebar;
                             if !state.show_sidebar {
                                 state.focused_panel = FocusedPanel::DiffView;
                             }
                         }
-                        KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        Some(Action::NextFile) => {
                             if !state.file_diffs.is_empty() {
                                 let mut next = state.sidebar_selected + 1;
                                 while next < state.sidebar_visible_len() {
@@ -1305,7 +1308,7 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char('k') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        Some(Action::PrevFile) => {
                             if !state.file_diffs.is_empty() && state.sidebar_selected > 0 {
                                 let mut prev = state.sidebar_selected - 1;
                                 loop {
@@ -1327,7 +1330,7 @@ fn run_app_internal(
                             }
                         }
                         // Stacked mode: navigate to next commit
-                        KeyCode::Char('l') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        Some(Action::NextCommit) => {
                             if state.stacked_mode
                                 && state.current_commit_index < state.stacked_commits.len() - 1
                             {
@@ -1336,21 +1339,21 @@ fn run_app_internal(
                             }
                         }
                         // Stacked mode: navigate to previous commit
-                        KeyCode::Char('h') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        Some(Action::PrevCommit) => {
                             if state.stacked_mode && state.current_commit_index > 0 {
                                 let new_index = state.current_commit_index - 1;
                                 navigate_stacked_commit(&mut state, new_index, &options, backend);
                             }
                         }
-                        KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        Some(Action::HalfPageDown) => {
                             let half_screen = (visible_height / 2) as u16;
                             state.scroll = (state.scroll + half_screen).min(max_scroll as u16);
                         }
-                        KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        Some(Action::HalfPageUp) => {
                             let half_screen = (visible_height / 2) as u16;
                             state.scroll = state.scroll.saturating_sub(half_screen);
                         }
-                        KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        Some(Action::FilePicker) => {
                             if !state.file_diffs.is_empty() {
                                 let items: Vec<FilePickerItem> = state
                                     .file_diffs
@@ -1373,7 +1376,7 @@ fn run_app_internal(
                                 active_modal = Some(Modal::file_picker("Find File", items));
                             }
                         }
-                        KeyCode::Char(']') => {
+                        Some(Action::ToggleNewFullscreen) => {
                             if !state.file_diffs.is_empty() {
                                 let diff = &state.file_diffs[state.current_file];
                                 if !diff.new_content.is_empty() {
@@ -1385,7 +1388,7 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char('[') => {
+                        Some(Action::ToggleOldFullscreen) => {
                             if !state.file_diffs.is_empty() {
                                 let diff = &state.file_diffs[state.current_file];
                                 if !diff.old_content.is_empty() {
@@ -1397,37 +1400,11 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char('=') => {
+                        Some(Action::ResetFullscreen) => {
                             state.diff_fullscreen = DiffFullscreen::None;
                             state.mark_search_dirty();
                         }
-                        KeyCode::Down
-                            if state.search_state.has_query()
-                                && state.focused_panel == FocusedPanel::DiffView =>
-                        {
-                            if let Some(line) = state.search_state.find_next() {
-                                state.scroll = adjust_scroll_to_line(
-                                    line,
-                                    state.scroll,
-                                    visible_height,
-                                    max_scroll,
-                                );
-                            }
-                        }
-                        KeyCode::Up
-                            if state.search_state.has_query()
-                                && state.focused_panel == FocusedPanel::DiffView =>
-                        {
-                            if let Some(line) = state.search_state.find_prev() {
-                                state.scroll = adjust_scroll_to_line(
-                                    line,
-                                    state.scroll,
-                                    visible_height,
-                                    max_scroll,
-                                );
-                            }
-                        }
-                        KeyCode::Down | KeyCode::Char('j') => {
+                        Some(Action::MoveDown) => {
                             if state.focused_panel == FocusedPanel::Sidebar {
                                 if state.sidebar_selected + 1 < state.sidebar_visible_len() {
                                     state.sidebar_selected += 1;
@@ -1439,7 +1416,7 @@ fn run_app_internal(
                                 state.scroll = (state.scroll + 1).min(max_scroll as u16);
                             }
                         }
-                        KeyCode::Up | KeyCode::Char('k') => {
+                        Some(Action::MoveUp) => {
                             if state.focused_panel == FocusedPanel::Sidebar {
                                 if state.sidebar_selected > 0 {
                                     state.sidebar_selected =
@@ -1452,7 +1429,7 @@ fn run_app_internal(
                                 state.scroll = state.scroll.saturating_sub(1);
                             }
                         }
-                        KeyCode::Char('w') => {
+                        Some(Action::ToggleWatch) => {
                             if pr_info.is_some() {
                                 // PR mode doesn't support watching
                             } else {
@@ -1470,7 +1447,7 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char('h') | KeyCode::Left => {
+                        Some(Action::ScrollLeft) => {
                             if state.focused_panel == FocusedPanel::DiffView && !state.settings.wrap
                             {
                                 state.h_scroll = state.h_scroll.saturating_sub(4);
@@ -1478,7 +1455,7 @@ fn run_app_internal(
                                 state.sidebar_h_scroll = state.sidebar_h_scroll.saturating_sub(4);
                             }
                         }
-                        KeyCode::Char('l') | KeyCode::Right => {
+                        Some(Action::ScrollRight) => {
                             let term_width = terminal.size()?.width;
                             if state.focused_panel == FocusedPanel::DiffView && !state.settings.wrap
                             {
@@ -1489,7 +1466,7 @@ fn run_app_internal(
                                 clamp_sidebar_h_scroll(&mut state, term_width);
                             }
                         }
-                        KeyCode::Enter => {
+                        Some(Action::Open) => {
                             if state.focused_panel == FocusedPanel::Sidebar
                                 && state.sidebar_selected < state.sidebar_visible_len()
                             {
@@ -1521,7 +1498,7 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char(' ') => {
+                        Some(Action::ToggleViewed) => {
                             if state.focused_panel == FocusedPanel::Sidebar
                                 && state.sidebar_selected < state.sidebar_visible_len()
                             {
@@ -1664,13 +1641,13 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::PageDown => {
+                        Some(Action::PageDown) => {
                             state.scroll = (state.scroll + 20).min(max_scroll as u16);
                         }
-                        KeyCode::PageUp => {
+                        Some(Action::PageUp) => {
                             state.scroll = state.scroll.saturating_sub(20);
                         }
-                        KeyCode::Char('}') => {
+                        Some(Action::NextHunk) => {
                             if !state.file_diffs.is_empty() {
                                 state.clear_selection(); // Clear selection on hunk navigation
                                 let hunks = state.get_hunks().to_vec();
@@ -1694,7 +1671,7 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char('{') => {
+                        Some(Action::PrevHunk) => {
                             if !state.file_diffs.is_empty() {
                                 state.clear_selection(); // Clear selection on hunk navigation
                                 let hunks = state.get_hunks().to_vec();
@@ -1718,7 +1695,7 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char('m') => {
+                        Some(Action::ToggleHunkViewed) => {
                             if state.focused_panel == FocusedPanel::DiffView
                                 && !state.file_diffs.is_empty()
                             {
@@ -1750,7 +1727,7 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char('i') => {
+                        Some(Action::Annotate) => {
                             if !state.file_diffs.is_empty() {
                                 let file_index = state.current_file;
                                 let diff = &state.file_diffs[file_index];
@@ -1847,7 +1824,7 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char('I') => {
+                        Some(Action::ViewAnnotations) => {
                             // Open annotations menu
                             if !state.annotations.is_empty() {
                                 let mut sorted_annotations = state.annotations.clone();
@@ -1863,10 +1840,10 @@ fn run_app_internal(
                                 ));
                             }
                         }
-                        KeyCode::Char('r') => {
+                        Some(Action::Refresh) => {
                             state.needs_reload = true;
                         }
-                        KeyCode::Char('s') => {
+                        Some(Action::SendAnnotations) => {
                             if !state.annotations.is_empty() {
                                 let n = state.annotations.len();
                                 let noun = if n == 1 { "annotation" } else { "annotations" };
@@ -1878,7 +1855,7 @@ fn run_app_internal(
                                 active_modal = Some(Modal::confirm("Send annotations", msg));
                             }
                         }
-                        KeyCode::Char('y') => {
+                        Some(Action::Copy) => {
                             if !state.file_diffs.is_empty() {
                                 // If selection is active, copy selected text
                                 if state.selection.is_active() {
@@ -1902,7 +1879,7 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char('e') => {
+                        Some(Action::OpenInEditor) => {
                             if !state.file_diffs.is_empty() {
                                 let _ = execute!(
                                     terminal.backend_mut(),
@@ -1961,7 +1938,7 @@ fn run_app_internal(
                                 terminal.clear()?;
                             }
                         }
-                        KeyCode::Char('o') => {
+                        Some(Action::OpenInBrowser) => {
                             if let Some(ref pr) = pr_info {
                                 if !state.file_diffs.is_empty() {
                                     let filename = &state.file_diffs[state.current_file].filename;
@@ -1976,23 +1953,18 @@ fn run_app_internal(
                                 }
                             }
                         }
-                        KeyCode::Char('g') => {
-                            if state.pending_key == PendingKey::G {
-                                state.scroll = 0;
-                                state.pending_key = PendingKey::None;
-                            } else {
-                                state.pending_key = PendingKey::G;
-                            }
+                        Some(Action::ScrollToTop) => {
+                            state.scroll = 0;
                         }
-                        KeyCode::Char('G') => {
+                        Some(Action::ScrollToBottom) => {
                             state.scroll = max_scroll as u16;
                         }
-                        KeyCode::Char('/') => {
+                        Some(Action::Search) => {
                             // In-file incremental search (existing behavior).
                             state.search_state.start_forward();
                             state.mark_search_dirty();
                         }
-                        KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        Some(Action::GlobalSearch) => {
                             // Global telescope-style search across all files.
                             let gs = crate::command::diff::render::GlobalSearchState::build(
                                 &state.file_diffs,
@@ -2000,7 +1972,7 @@ fn run_app_internal(
                             );
                             active_modal = Some(Modal::global_search("Search", gs));
                         }
-                        KeyCode::Char('n') if state.search_state.has_query() => {
+                        Some(Action::NextMatch) => {
                             if let Some(line) = state.search_state.find_next() {
                                 state.scroll = adjust_scroll_to_line(
                                     line,
@@ -2010,7 +1982,7 @@ fn run_app_internal(
                                 );
                             }
                         }
-                        KeyCode::Char('N') if state.search_state.has_query() => {
+                        Some(Action::PrevMatch) => {
                             if let Some(line) = state.search_state.find_prev() {
                                 state.scroll = adjust_scroll_to_line(
                                     line,
@@ -2020,184 +1992,11 @@ fn run_app_internal(
                                 );
                             }
                         }
-                        KeyCode::Char('?') => {
-                            active_modal = Some(Modal::keybindings(
-                                "Keybindings",
-                                vec![
-                                    KeyBindSection {
-                                        title: "Global",
-                                        bindings: vec![
-                                            KeyBind {
-                                                key: "q / esc",
-                                                description: "Quit",
-                                            },
-                                            KeyBind {
-                                                key: "tab",
-                                                description: "Toggle sidebar",
-                                            },
-                                            KeyBind {
-                                                key: "1 / 2",
-                                                description: "Focus sidebar / diff",
-                                            },
-                                            KeyBind {
-                                                key: "ctrl+j / ctrl+k",
-                                                description: "Next / previous file",
-                                            },
-                                            KeyBind {
-                                                key: "ctrl+d / ctrl+u",
-                                                description: "Scroll half page down / up",
-                                            },
-                                            KeyBind {
-                                                key: "ctrl+p",
-                                                description: "Open file picker",
-                                            },
-                                            KeyBind {
-                                                key: "r",
-                                                description: "Refresh diff / PR",
-                                            },
-                                            KeyBind {
-                                                key: "y",
-                                                description: "Copy current filename",
-                                            },
-                                            KeyBind {
-                                                key: "e",
-                                                description: "Edit file (at hunk line if focused)",
-                                            },
-                                            KeyBind {
-                                                key: "o",
-                                                description: "Open file in browser (PR mode)",
-                                            },
-                                            KeyBind {
-                                                key: "ctrl+l / ctrl+h",
-                                                description: "Next / prev commit (stacked)",
-                                            },
-                                            KeyBind {
-                                                key: "?",
-                                                description: "Show keybindings",
-                                            },
-                                        ],
-                                    },
-                                    KeyBindSection {
-                                        title: "Sidebar",
-                                        bindings: vec![
-                                            KeyBind {
-                                                key: "j/k or up/down",
-                                                description: "Navigate files",
-                                            },
-                                            KeyBind {
-                                                key: "h/l or left/right",
-                                                description: "Scroll horizontally",
-                                            },
-                                            KeyBind {
-                                                key: "enter",
-                                                description:
-                                                    "Open file in diff view / toggle directory",
-                                            },
-                                            KeyBind {
-                                                key: "space",
-                                                description: "Toggle file as viewed",
-                                            },
-                                        ],
-                                    },
-                                    KeyBindSection {
-                                        title: "Diff View",
-                                        bindings: vec![
-                                            KeyBind {
-                                                key: "j/k or up/down",
-                                                description: "Scroll vertically",
-                                            },
-                                            KeyBind {
-                                                key: "h/l or left/right",
-                                                description: "Scroll horizontally",
-                                            },
-                                        KeyBind {
-                                            key: "w",
-                                            description: "Toggle watch mode",
-                                        },
-                                            KeyBind {
-                                                key: "gg / G",
-                                                description: "Scroll to top / bottom",
-                                            },
-                                            KeyBind {
-                                                key: "{ / }",
-                                                description: "Focus prev / next hunk",
-                                            },
-                                            KeyBind {
-                                                key: "pageup / pagedown",
-                                                description: "Scroll by page",
-                                            },
-                                            KeyBind {
-                                                key: "space",
-                                                description: "Mark viewed & next file",
-                                            },
-                                            KeyBind {
-                                                key: "m",
-                                                description: "Mark hunk viewed & next hunk",
-                                            },
-                                            KeyBind {
-                                                key: "]",
-                                                description: "Toggle new panel fullscreen",
-                                            },
-                                            KeyBind {
-                                                key: "[",
-                                                description: "Toggle old panel fullscreen",
-                                            },
-                                            KeyBind {
-                                                key: "=",
-                                                description: "Reset fullscreen to side-by-side",
-                                            },
-                                        ],
-                                    },
-                                    KeyBindSection {
-                                        title: "Search",
-                                        bindings: vec![
-                                            KeyBind {
-                                                key: "/",
-                                                description: "In-file incremental search",
-                                            },
-                                            KeyBind {
-                                                key: "ctrl+f",
-                                                description: "Global fuzzy search (all files, with preview)",
-                                            },
-                                            KeyBind {
-                                                key: "n or down",
-                                                description: "Next match (in-file)",
-                                            },
-                                            KeyBind {
-                                                key: "N or up",
-                                                description: "Previous match (in-file)",
-                                            },
-                                            KeyBind {
-                                                key: "ctrl+c or esc",
-                                                description: "Cancel search",
-                                            },
-                                        ],
-                                    },
-                                    KeyBindSection {
-                                        title: "Selection & Annotations",
-                                        bindings: vec![
-                                            KeyBind {
-                                                key: "y",
-                                                description: "Copy selection (or filename)",
-                                            },
-                                            KeyBind {
-                                                key: "i",
-                                                description: "Annotate selection / hunk / file",
-                                            },
-                                            KeyBind {
-                                                key: "I",
-                                                description: "View all annotations",
-                                            },
-                                            KeyBind {
-                                                key: "s",
-                                                description: "Exit & send annotations to stdout",
-                                            },
-                                        ],
-                                    },
-                                ],
-                            ));
+                        Some(Action::Help) => {
+                            active_modal =
+                                Some(Modal::keybindings("Keybindings", keymap.help_sections()));
                         }
-                        _ => {}
+                        None => {}
                     }
                 }
                 _ => {}

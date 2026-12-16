@@ -177,10 +177,19 @@ fn render_stacked_header(
         + id_label.len()
         + 2
         + truncated_msg.chars().count();
-    // " ‹ " + " ctrl+h " = 12 chars, same for right side
-    let side_width = 12;
+    let keymap = crate::command::diff::keymap::get();
+    let hint = |action| {
+        keymap
+            .primary_label(action)
+            .map(|label| format!(" {label} "))
+            .unwrap_or_default()
+    };
+    let prev_hint = hint(crate::command::diff::keymap::Action::PrevCommit);
+    let next_hint = hint(crate::command::diff::keymap::Action::NextCommit);
+    // Each side is an arrow (" ‹ " or " › ") plus its key hint.
+    let side_width = |hint: &str| 3 + hint.chars().count();
 
-    let total_content_width = side_width * 2 + center_width;
+    let total_content_width = side_width(&prev_hint) + side_width(&next_hint) + center_width;
     let total_padding = (area.width as usize).saturating_sub(total_content_width);
     let left_padding = total_padding / 2;
     let right_padding = total_padding - left_padding;
@@ -189,7 +198,7 @@ fn render_stacked_header(
     let mut spans = vec![
         // Left side: arrow and hint
         Span::styled(" ‹ ", left_style),
-        Span::styled(" ctrl+h ", dimmed_style),
+        Span::styled(prev_hint, dimmed_style),
         // Left padding
         Span::styled(" ".repeat(left_padding), Style::default().bg(bg)),
     ];
@@ -202,7 +211,7 @@ fn render_stacked_header(
         " ".repeat(right_padding),
         Style::default().bg(bg),
     ));
-    spans.push(Span::styled(" ctrl+l ", dimmed_style));
+    spans.push(Span::styled(next_hint, dimmed_style));
     spans.push(Span::styled(" › ", right_style));
 
     let header = Paragraph::new(Line::from(spans)).style(Style::default().bg(bg));

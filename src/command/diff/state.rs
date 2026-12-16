@@ -14,13 +14,6 @@ use crate::command::diff::types::{
 };
 use crate::vcs::StackedCommitInfo;
 
-#[derive(Default, Clone, Copy, PartialEq)]
-pub enum PendingKey {
-    #[default]
-    None,
-    G,
-}
-
 fn sidebar_item_path(item: &SidebarItem) -> &str {
     match item {
         SidebarItem::Directory { path, .. } => path,
@@ -168,7 +161,6 @@ pub struct AppState {
     pub settings: DiffViewSettings,
     pub diff_fullscreen: DiffFullscreen,
     pub search_state: SearchState,
-    pub pending_key: PendingKey,
     pub needs_reload: bool,
     pub watching: bool,
     pub focused_hunk: Option<usize>,
@@ -302,7 +294,6 @@ impl AppState {
             settings,
             diff_fullscreen: DiffFullscreen::default(),
             search_state: SearchState::default(),
-            pending_key: PendingKey::default(),
             needs_reload: false,
             watching: false,
             focused_hunk,

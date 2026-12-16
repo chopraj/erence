@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use ratatui::{prelude::*, widgets::Paragraph};
 
+use crate::command::diff::keymap::{self, Action};
 use crate::command::diff::search::{SearchMode, SearchState};
 use crate::command::diff::theme;
 use crate::command::diff::PrInfo;
@@ -207,6 +208,12 @@ pub fn render_footer(frame: &mut Frame, footer_area: Rect, data: FooterData) {
             spans
         };
 
+        let keymap = keymap::get();
+        let key = |action| {
+            keymap
+                .primary_label(action)
+                .unwrap_or_else(|| "unbound".to_string())
+        };
         let right_spans: Vec<Span> = if data.search_state.has_query() {
             let match_count = data.search_state.match_count();
             let current_idx = data
@@ -228,7 +235,11 @@ pub fn render_footer(frame: &mut Frame, footer_area: Rect, data: FooterData) {
                     Style::default().fg(t.ui.highlight).bg(bg),
                 ),
                 Span::styled(
-                    " n/N navigate ",
+                    format!(
+                        " {}/{} navigate ",
+                        key(Action::NextMatch),
+                        key(Action::PrevMatch)
+                    ),
                     Style::default().fg(t.ui.text_muted).bg(bg),
                 ),
             ]
@@ -260,7 +271,7 @@ pub fn render_footer(frame: &mut Frame, footer_area: Rect, data: FooterData) {
                     Style::default().fg(t.ui.text_muted).bg(bg),
                 ),
                 Span::styled(
-                    " ? help ",
+                    format!(" {} help ", key(Action::Help)),
                     Style::default().fg(t.ui.text_muted).bg(bg),
                 ),
             ]
