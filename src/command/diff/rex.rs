@@ -165,10 +165,31 @@ pub(super) fn open(target: &std::ffi::OsStr) -> io::Result<()> {
 /// The CLI transfers local files before returning. Send a Markdown file
 /// only on the user's explicit export action, never on an ordinary save.
 pub(super) fn export(text: &str) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    const LOCAL_FILE_REFUSAL: &str = "Error: Rex opens a file link only from a terminal on another computer, by downloading the file.";
+
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("erence-review.md");
     std::fs::write(&path, text)?;
-    open(path.as_os_str())
+    match open(path.as_os_str()) {
+        // Rex 1.0.1 refuses file transfers to the same Mac. Other errors can
+        // mean the remote client disconnected, so never open those on the host.
+        #[cfg(target_os = "macos")]
+        Err(error) if error.to_string() == LOCAL_FILE_REFUSAL => {
+            let output = std::process::Command::new("/usr/bin/open")
+                .arg(&path)
+                .output()?;
+            if !output.status.success() {
+                return Err(io::Error::other(
+                    String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                ));
+            }
+            // Launch Services returns before the editor has read the file.
+            let _ = dir.keep();
+            Ok(())
+        }
+        result => result,
+    }
 }
 
 #[cfg(test)]

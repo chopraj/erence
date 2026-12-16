@@ -365,7 +365,7 @@ fn export_to_client(state: &mut AppState, comparison: &str) {
     } else {
         let text = state.format_annotations_for_export(comparison);
         state.set_notice(match rex::export(&text) {
-            Ok(()) => "Sent erence-review.md to Rex".to_string(),
+            Ok(()) => "Exported erence-review.md".to_string(),
             Err(error) => format!("Client export failed: {error}"),
         });
     }
