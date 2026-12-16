@@ -41,6 +41,7 @@ use super::git::{
 };
 use super::highlight;
 use super::keymap::{self, Action, Key};
+use super::mobile::{Choice, Explorer};
 use super::render::{
     render_diff, render_empty_state, truncate_path, FilePickerItem, Modal, ModalContent,
     ModalFileStatus, ModalResult,
@@ -465,6 +466,7 @@ fn run_app_internal(
         .pick
         .then(|| Modal::compare_picker(ComparePicker::new(backend)));
     let mut annotation_editor: Option<AnnotationEditor> = None;
+    let mut explorer: Option<Explorer> = None;
     let mut pending_watch_event: Option<WatchEvent> = None;
     let mut pending_events: VecDeque<Event> = VecDeque::new();
     let keymap = keymap::get();
@@ -494,7 +496,7 @@ fn run_app_internal(
         }
 
         // Keep the editor attached to the source that was visible when it opened.
-        if state.needs_reload && annotation_editor.is_none() && active_modal.is_none() {
+        if state.needs_reload && annotation_editor.is_none() && active_modal.is_none() && explorer.is_none() {
             let file_diffs = if let Some(ref pr) = pr_info {
                 // In PR mode, reload from GitHub
                 match load_pr_file_diffs(pr) {
@@ -586,7 +588,9 @@ fn run_app_internal(
             )
         });
         let commit_ref = checkpoint_label.as_deref().unwrap_or(&comparison);
-        if state.file_diffs.is_empty() {
+        if let Some(files) = &mut explorer {
+            terminal.draw(|frame| files.render(frame, &state))?;
+        } else if state.file_diffs.is_empty() {
             let mut hints = Vec::new();
             if let Some(notice) = state.notice() {
                 hints.push(notice.to_string());
@@ -776,6 +780,24 @@ fn run_app_internal(
                 activity.acknowledge();
                 last_input = Some(Instant::now());
             }
+            if let Some(files) = &mut explorer {
+                if matches!(current_event, Event::Key(_) | Event::Mouse(_)) {
+                    let area = Rect::new(0, 0, size.width, size.height);
+                    match files.handle(current_event, area, &state) {
+                        Some(Choice::File(file)) => {
+                            state.reveal_file(file);
+                            if file != state.current_file {
+                                state.select_file(file);
+                            }
+                            last_size = None;
+                            explorer = None;
+                        }
+                        Some(Choice::Close) => explorer = None,
+                        None => {}
+                    }
+                    continue;
+                }
+            }
             let visible_height = terminal.size()?.height.saturating_sub(2) as usize;
             let bottom_padding = 5;
             let max_scroll = if !state.file_diffs.is_empty() {
@@ -794,7 +816,7 @@ fn run_app_internal(
                 // Rex sends explicit focus reports when it minimizes or raises
                 // this overlay. Do not enable focus reporting on ordinary panes.
                 Event::FocusLost if options.rex_overlay && supports_checkpoint => {
-                    if !checkpoint.manual() && annotation_editor.is_none() && active_modal.is_none() {
+                    if !checkpoint.manual() && annotation_editor.is_none() && active_modal.is_none() && explorer.is_none() {
                         checkpoint.capture(&mut state, backend, false);
                     }
                     checkpoint.away = true;
@@ -802,7 +824,7 @@ fn run_app_internal(
                 Event::FocusGained if options.rex_overlay && checkpoint.away => {
                     activity.acknowledge();
                     checkpoint.away = false;
-                    if checkpoint.available() && annotation_editor.is_none() && active_modal.is_none() {
+                    if checkpoint.available() && annotation_editor.is_none() && active_modal.is_none() && explorer.is_none() {
                         checkpoint.show(&mut state);
                     } else {
                         state.needs_reload = true;
@@ -1519,6 +1541,12 @@ fn run_app_internal(
                             }
                         }
                         Some(Action::Quit) => break 'main,
+                        Some(action @ (Action::FilePicker | Action::FocusSidebar | Action::ToggleSidebar))
+                            if state.settings.mobile && !state.file_diffs.is_empty() =>
+                        {
+                            state.clear_selection();
+                            explorer = Some(Explorer::new(&state, action == Action::FilePicker));
+                        }
                         Some(Action::FocusSidebar) => {
                             state.focused_panel = FocusedPanel::Sidebar;
                             state.sidebar_override = Some(true);

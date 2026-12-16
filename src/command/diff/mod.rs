@@ -10,6 +10,7 @@ mod global_search;
 mod hide;
 pub mod highlight;
 pub(crate) mod keymap;
+mod mobile;
 mod render;
 mod review;
 pub(crate) mod rex;
