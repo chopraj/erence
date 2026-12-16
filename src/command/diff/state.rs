@@ -8,6 +8,7 @@ use crate::command::diff::context::get_language_context;
 use crate::command::diff::diff_algo::{
     compute_rows, compute_side_by_side, count_added_removed, find_hunk_starts,
 };
+use crate::command::diff::folds::Folds;
 use crate::command::diff::hide;
 use crate::command::diff::highlight::FileHighlighter;
 
@@ -227,6 +228,8 @@ pub struct AppState {
     pub show_selection_tooltip: bool,
     // Cached diff computation
     /// Cached side_by_side diff for current file (invalidated on file change)
+    pub(super) folds: Folds,
+    pub wrap_offset: usize,
     cached_side_by_side: Option<(usize, Vec<DiffLine>)>,
     /// Cached hunk starts for current file
     cached_hunks: Option<(usize, Vec<usize>)>,
@@ -353,6 +356,8 @@ impl AppState {
             selection: Selection::default(),
             is_dragging: false,
             show_selection_tooltip: false,
+            folds: Folds::default(),
+            wrap_offset: 0,
             cached_side_by_side: None,
             cached_hunks: None,
             cached_total_lines: None,
@@ -463,6 +468,7 @@ impl AppState {
             );
             let hnks = find_hunk_starts(&sbs);
             let total = sbs.len();
+            self.folds = Folds::default();
             self.cached_side_by_side = Some((current, sbs));
             self.cached_hunks = Some((current, hnks));
             self.cached_total_lines = Some((current, total));
@@ -485,6 +491,92 @@ impl AppState {
                     self.cached_trees.new_file_trees.insert(filename, tree);
                 }
             }
+        }
+    }
+
+    pub fn prepare_folds(&mut self, compact: bool) {
+        let enabled = compact
+            && self.settings.mobile
+            && self.diff_layout == DiffLayout::Unified
+            && !self.search_state.is_active()
+            && !self.search_state.has_query();
+        if enabled && !self.folds.enabled() {
+            self.folds = Folds::new(
+                self.side_by_side_ref(),
+                &self.annotations,
+                &self.file_diffs[self.current_file].filename,
+            );
+        } else if !enabled {
+            self.folds = Folds::default();
+        }
+    }
+
+    // Mobile scrolls by visual rows. A single long import or literal can
+    // fill more than a screen, even when it is the last line in the file.
+    fn row_height(&self, width: u16) -> usize {
+        let lines = self.side_by_side_ref();
+        let row = self.scroll as usize;
+        if self.folds.count(self.folds.index(row)) > 1 {
+            return 1;
+        }
+        let Some(line) = lines.get(row) else {
+            return 1;
+        };
+        let layout = self
+            .diff_layout
+            .for_file(&self.file_diffs[self.current_file]);
+        let source = match layout {
+            DiffLayout::OldOnly => line.old_line.as_ref(),
+            DiffLayout::NewOnly => line.new_line.as_ref(),
+            _ => line.new_line.as_ref().or(line.old_line.as_ref()),
+        };
+        let Some((_, text)) = source else {
+            return 1;
+        };
+        // Two borders, focus indicator, line number, optional +/- and two spaces.
+        let overhead = 5
+            + self.settings.number_width(lines.len())
+            + usize::from(layout == DiffLayout::Unified);
+        super::render::wrapped_height(text, (width as usize).saturating_sub(overhead))
+    }
+
+    pub fn scroll_to(&mut self, row: u16) {
+        self.scroll = row;
+        self.wrap_offset = 0;
+    }
+
+    pub fn scroll_by(&mut self, delta: isize, max: usize, width: u16) {
+        if !self.settings.mobile {
+            self.scroll = self.folds.moved(self.scroll, delta, max);
+            return;
+        }
+        let mut remaining = delta.unsigned_abs();
+        while remaining > 0 {
+            if delta > 0 {
+                let height = self.row_height(width);
+                let step = (height - 1).saturating_sub(self.wrap_offset).min(remaining);
+                self.wrap_offset += step;
+                remaining -= step;
+                if remaining == 0 {
+                    break;
+                }
+                let next = self.folds.moved(self.scroll, 1, max);
+                if next <= self.scroll {
+                    break;
+                }
+                self.scroll = next;
+                self.wrap_offset = 0;
+            } else {
+                let step = self.wrap_offset.min(remaining);
+                self.wrap_offset -= step;
+                remaining -= step;
+                if remaining == 0 || self.folds.index(self.scroll as usize) == 0 {
+                    break;
+                }
+                self.scroll = self.folds.moved(self.scroll, -1, max);
+                self.wrap_offset = self.row_height(width) - 1;
+            }
+            remaining -= 1;
         }
     }
 
@@ -563,6 +655,8 @@ impl AppState {
 
     /// Invalidate the cache (call when file changes)
     pub fn invalidate_cache(&mut self) {
+        self.folds = Folds::default();
+        self.wrap_offset = 0;
         self.cached_side_by_side = None;
         self.cached_hunks = None;
         self.cached_total_lines = None;
@@ -1218,6 +1312,22 @@ mod tests {
         assert_eq!(state.selection.anchor.line, 2);
         assert_eq!(state.search_state.match_count(), 2);
         assert!(state.viewed_hunks["a.txt"].contains(&0));
+    }
+
+    #[test]
+    fn mobile_scroll_can_read_the_end_of_a_single_wrapped_line() {
+        let mut file = make_file_diff("long.txt");
+        file.new_content = "abcd".repeat(500);
+        file.old_content.clear();
+        let mut state = AppState::new(vec![file], None);
+        state.configure_layout(36, &Default::default());
+        state.ensure_cache();
+        state.prepare_folds(true);
+        state.scroll_by(200, 0, 36);
+        assert_eq!(state.scroll, 0);
+        assert!(state.wrap_offset > 43);
+        state.scroll_by(-200, 0, 36);
+        assert_eq!(state.wrap_offset, 0);
     }
 
     #[test]

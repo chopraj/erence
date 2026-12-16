@@ -99,12 +99,26 @@ fn ensure_sidebar_visible(state: &mut AppState, visible_height: usize) {
     }
 }
 
+fn scroll_to_hunk(state: &AppState, row: usize, height: usize, max: usize) -> u16 {
+    if state.settings.mobile {
+        row.saturating_sub(2).min(u16::MAX as usize) as u16
+    } else {
+        adjust_scroll_for_hunk(row, state.scroll, height, max)
+    }
+}
+
 fn panel_layout(state: &AppState, width: u16) -> PanelLayout {
-    let layout = state.file_diffs.get(state.current_file)
+    let layout = state
+        .file_diffs
+        .get(state.current_file)
         .map_or(state.diff_layout, |file| state.diff_layout.for_file(file));
     let mut panel = PanelLayout::calculate(
         width,
-        if state.show_sidebar { sidebar_width(width) } else { 0 },
+        if state.show_sidebar {
+            sidebar_width(width)
+        } else {
+            0
+        },
         state.show_sidebar,
         layout,
     );
@@ -467,6 +481,7 @@ fn run_app_internal(
         .then(|| Modal::compare_picker(ComparePicker::new(backend)));
     let mut annotation_editor: Option<AnnotationEditor> = None;
     let mut explorer: Option<Explorer> = None;
+    let mut changes_only = true;
     let mut pending_watch_event: Option<WatchEvent> = None;
     let mut pending_events: VecDeque<Event> = VecDeque::new();
     let desktop_keys = keymap::get();
@@ -497,7 +512,11 @@ fn run_app_internal(
         }
 
         // Keep the editor attached to the source that was visible when it opened.
-        if state.needs_reload && annotation_editor.is_none() && active_modal.is_none() && explorer.is_none() {
+        if state.needs_reload
+            && annotation_editor.is_none()
+            && active_modal.is_none()
+            && explorer.is_none()
+        {
             let file_diffs = if let Some(ref pr) = pr_info {
                 // In PR mode, reload from GitHub
                 match load_pr_file_diffs(pr) {
@@ -565,9 +584,14 @@ fn run_app_internal(
         activity.update(&state, &checkpoint);
         let size = terminal.size()?;
         state.configure_layout(size.width, &options);
-        let keymap = if state.settings.mobile { &mobile_keys } else { desktop_keys };
+        let keymap = if state.settings.mobile {
+            &mobile_keys
+        } else {
+            desktop_keys
+        };
         let dimensions = (size, state.show_sidebar, state.diff_layout);
         if last_size != Some(dimensions) {
+            state.wrap_offset = 0;
             ensure_sidebar_visible(&mut state, size.height.saturating_sub(5).max(1) as usize);
             clamp_h_scroll(&mut state, size.width);
             clamp_sidebar_h_scroll(&mut state, size.width);
@@ -618,6 +642,8 @@ fn run_app_internal(
         } else {
             // Use cached side_by_side (avoids recomputing diff every frame during drag etc.)
             state.update_search_matches();
+            state.prepare_folds(changes_only);
+            let context_key = keymap.primary_label(Action::ToggleContext);
             // Ensure highlighters are cached (only recomputed when file changes)
             state.get_highlighters();
             let diff = &state.file_diffs[state.current_file];
@@ -671,6 +697,9 @@ fn run_app_internal(
                     state.current_commit_index,
                     state.stacked_commits.len(),
                     side_by_side,
+                    &state.folds,
+                    state.wrap_offset,
+                    context_key.as_deref(),
                     state.vcs_name,
                     &state.annotations,
                     &state.selection,
@@ -704,7 +733,8 @@ fn run_app_internal(
                     let scroll_usize = state.scroll as usize;
 
                     if sel_end.line >= scroll_usize {
-                        let content_y = sel_end.line - scroll_usize;
+                        let content_y =
+                            state.folds.index(sel_end.line) - state.folds.index(scroll_usize);
 
                         // Account for annotation overlay gaps
                         let mut cum_gaps: u16 = 0;
@@ -808,22 +838,34 @@ fn run_app_internal(
             let visible_height = size.height.saturating_sub(footer_height + 1) as usize;
             let tapped = match current_event {
                 Event::Mouse(mouse)
-                    if state.settings.mobile && !state.file_diffs.is_empty()
-                        && active_modal.is_none() && annotation_editor.is_none()
+                    if state.settings.mobile
+                        && !state.file_diffs.is_empty()
+                        && active_modal.is_none()
+                        && annotation_editor.is_none()
                         && !state.search_state.is_active()
-                        && mouse.kind == MouseEventKind::Down(crossterm::event::MouseButton::Left) =>
+                        && mouse.kind
+                            == MouseEventKind::Down(crossterm::event::MouseButton::Left) =>
                 {
-                    mobile::navigation_action(
-                        Rect::new(0, 0, size.width, size.height),
-                        Position::new(mouse.column, mouse.row),
-                    )
+                    let file = &state.file_diffs[state.current_file];
+                    if mouse.row == u16::from(state.stacked_mode)
+                        && state.diff_layout.for_file(file) == DiffLayout::Unified
+                        && !file.is_binary
+                        && !state.search_state.has_query()
+                    {
+                        Some(Action::ToggleContext)
+                    } else {
+                        mobile::navigation_action(
+                            Rect::new(0, 0, size.width, size.height),
+                            Position::new(mouse.column, mouse.row),
+                        )
+                    }
                 }
                 _ => None,
             };
             let bottom_padding = 5;
             let max_scroll = if !state.file_diffs.is_empty() {
                 let total_lines = state.total_lines();
-                if state.settings.wrap {
+                if state.settings.mobile {
                     // A short file can fill many screens once lines wrap.
                     total_lines.saturating_sub(1)
                 } else {
@@ -837,7 +879,11 @@ fn run_app_internal(
                 // Rex sends explicit focus reports when it minimizes or raises
                 // this overlay. Do not enable focus reporting on ordinary panes.
                 Event::FocusLost if options.rex_overlay && supports_checkpoint => {
-                    if !checkpoint.manual() && annotation_editor.is_none() && active_modal.is_none() && explorer.is_none() {
+                    if !checkpoint.manual()
+                        && annotation_editor.is_none()
+                        && active_modal.is_none()
+                        && explorer.is_none()
+                    {
                         checkpoint.capture(&mut state, backend, false);
                     }
                     checkpoint.away = true;
@@ -845,7 +891,11 @@ fn run_app_internal(
                 Event::FocusGained if options.rex_overlay && checkpoint.away => {
                     activity.acknowledge();
                     checkpoint.away = false;
-                    if checkpoint.available() && annotation_editor.is_none() && active_modal.is_none() && explorer.is_none() {
+                    if checkpoint.available()
+                        && annotation_editor.is_none()
+                        && active_modal.is_none()
+                        && explorer.is_none()
+                    {
                         checkpoint.show(&mut state);
                     } else {
                         state.needs_reload = true;
@@ -866,7 +916,7 @@ fn run_app_internal(
                                     .search_state
                                     .jump_to_first_match(state.scroll as usize)
                                 {
-                                    state.scroll = line.saturating_sub(5) as u16;
+                                    state.scroll_to(line.saturating_sub(5) as u16);
                                 }
                             }
                         }
@@ -977,12 +1027,17 @@ fn run_app_internal(
                                                     *panel,
                                                     *start_line,
                                                 ) {
-                                                    state.scroll = adjust_scroll_to_line(
-                                                        sbs_idx,
-                                                        state.scroll,
-                                                        visible_height,
-                                                        max_scroll,
-                                                    );
+                                                    let row = if state.settings.mobile {
+                                                        sbs_idx.saturating_sub(2) as u16
+                                                    } else {
+                                                        adjust_scroll_to_line(
+                                                            sbs_idx,
+                                                            state.scroll,
+                                                            visible_height,
+                                                            max_scroll,
+                                                        )
+                                                    };
+                                                    state.scroll_to(row);
                                                 }
                                             }
                                         }
@@ -1111,7 +1166,12 @@ fn run_app_internal(
                                         side,
                                         line_no,
                                     ) {
-                                        state.scroll = row.min(max_scroll as usize) as u16;
+                                        if state.settings.mobile {
+                                            changes_only = false;
+                                            state.scroll_to(row.min(u16::MAX as usize) as u16);
+                                        } else {
+                                            state.scroll_to(row.min(max_scroll as usize) as u16);
+                                        }
                                     }
                                     active_modal = None;
                                 }
@@ -1324,7 +1384,16 @@ fn run_app_internal(
                                                 Some(y) => y,
                                                 None => continue, // Clicked inside an annotation overlay
                                             };
-                                        let line = state.scroll as usize + adjusted_y;
+                                        let row =
+                                            state.folds.index(state.scroll as usize) + adjusted_y;
+                                        let first = state.folds.index(state.scroll as usize);
+                                        if state.folds.expand(row) {
+                                            if row == first {
+                                                state.scroll_to(state.folds.source(first) as u16);
+                                            }
+                                            continue;
+                                        }
+                                        let line = state.folds.source(row);
                                         let sbs_len = state.side_by_side_ref().len();
                                         if line >= sbs_len {
                                             continue;
@@ -1380,7 +1449,9 @@ fn run_app_internal(
                                         // Adjust for inline annotation overlay gaps (clamped for drag)
                                         let adjusted_y =
                                             state.adjust_for_overlay_gaps_clamped(content_y);
-                                        let line = state.scroll as usize + adjusted_y;
+                                        let row =
+                                            state.folds.index(state.scroll as usize) + adjusted_y;
+                                        let line = state.folds.source(row);
                                         // Clamp to valid side_by_side range
                                         let sbs_len = state.side_by_side_ref().len();
                                         let line = line.min(sbs_len.saturating_sub(1));
@@ -1458,13 +1529,7 @@ fn run_app_internal(
                                         .saturating_sub((-scroll_delta) as usize);
                                 }
                             } else if in_diff {
-                                if scroll_delta > 0 {
-                                    state.scroll =
-                                        (state.scroll + scroll_delta as u16).min(max_scroll as u16);
-                                } else {
-                                    state.scroll =
-                                        state.scroll.saturating_sub((-scroll_delta) as u16);
-                                }
+                                state.scroll_by(scroll_delta as isize, max_scroll, size.width);
                             }
                         }
                         MouseEventKind::ScrollLeft | MouseEventKind::ScrollRight => {
@@ -1528,8 +1593,10 @@ fn run_app_internal(
                         _ => {}
                     }
                 }
-                input if tapped.is_some() || (matches!(input, Event::Key(key) if key.kind == KeyEventKind::Press)
-                    && active_modal.is_none()) =>
+                input
+                    if tapped.is_some()
+                        || (matches!(input, Event::Key(key) if key.kind == KeyEventKind::Press)
+                            && active_modal.is_none()) =>
                 {
                     state.show_selection_tooltip = false;
                     let action = if let Event::Key(key) = input {
@@ -1568,9 +1635,15 @@ fn run_app_internal(
                             }
                         }
                         Some(Action::Quit) => break 'main,
-                        Some(action @ (Action::FilePicker | Action::FocusSidebar | Action::ToggleSidebar))
-                            if state.settings.mobile && !state.file_diffs.is_empty() =>
-                        {
+                        Some(
+                            action @ (Action::FilePicker
+                            | Action::FocusSidebar
+                            | Action::ToggleSidebar),
+                        ) if state.settings.mobile => {
+                            if state.file_diffs.is_empty() {
+                                state.set_notice("No visible changes");
+                                continue;
+                            }
                             state.clear_selection();
                             explorer = Some(Explorer::new(&state, action == Action::FilePicker));
                         }
@@ -1599,11 +1672,16 @@ fn run_app_internal(
                                 state.focused_panel = FocusedPanel::DiffView;
                             }
                         }
-                        Some(action @ (Action::NextFile | Action::PrevFile)) if state.settings.mobile => {
+                        Some(action @ (Action::NextFile | Action::PrevFile))
+                            if state.settings.mobile =>
+                        {
                             let files: Vec<_> = mobile::file_order(&state.sidebar_items).collect();
-                            if let Some(index) = files.iter().position(|&id| id == state.current_file) {
+                            if let Some(index) =
+                                files.iter().position(|&id| id == state.current_file)
+                            {
                                 let step = if action == Action::NextFile { 1 } else { -1 };
-                                if let Some(&target) = files.get(index.saturating_add_signed(step)) {
+                                if let Some(&target) = files.get(index.saturating_add_signed(step))
+                                {
                                     if target != state.current_file {
                                         state.reveal_file(target);
                                         state.select_file(target);
@@ -1680,11 +1758,11 @@ fn run_app_internal(
                         }
                         Some(Action::HalfPageDown) => {
                             let half_screen = (visible_height / 2) as u16;
-                            state.scroll = (state.scroll + half_screen).min(max_scroll as u16);
+                            state.scroll_by(half_screen as isize, max_scroll, size.width);
                         }
                         Some(Action::HalfPageUp) => {
                             let half_screen = (visible_height / 2) as u16;
-                            state.scroll = state.scroll.saturating_sub(half_screen);
+                            state.scroll_by(-(half_screen as isize), max_scroll, size.width);
                         }
                         Some(Action::FilePicker) => {
                             if !state.file_diffs.is_empty() {
@@ -1736,8 +1814,7 @@ fn run_app_internal(
                             }
                         }
                         Some(Action::ResetFullscreen) => {
-                            let layout =
-                                state.automatic_layout(terminal.size()?.width);
+                            let layout = state.automatic_layout(terminal.size()?.width);
                             state.set_layout(layout);
                         }
                         Some(Action::MoveDown) => {
@@ -1749,7 +1826,7 @@ fn run_app_internal(
                                     terminal.size()?.height.saturating_sub(5) as usize;
                                 ensure_sidebar_visible(&mut state, visible_height);
                             } else {
-                                state.scroll = (state.scroll + 1).min(max_scroll as u16);
+                                state.scroll_by(1, max_scroll, size.width);
                             }
                         }
                         Some(Action::MoveUp) => {
@@ -1762,7 +1839,16 @@ fn run_app_internal(
                                     terminal.size()?.height.saturating_sub(5) as usize;
                                 ensure_sidebar_visible(&mut state, visible_height);
                             } else {
-                                state.scroll = state.scroll.saturating_sub(1);
+                                state.scroll_by(-1, max_scroll, size.width);
+                            }
+                        }
+                        Some(Action::ToggleContext) => {
+                            if state.settings.mobile {
+                                changes_only = !changes_only;
+                                state.wrap_offset = 0;
+                                state.search_state.clear();
+                                state.clear_selection();
+                                state.set_layout(DiffLayout::Unified);
                             }
                         }
                         Some(Action::ToggleWatch) => {
@@ -1836,6 +1922,9 @@ fn run_app_internal(
                             }
                         }
                         Some(Action::ToggleViewed) => {
+                            if state.file_diffs.is_empty() {
+                                continue;
+                            }
                             if state.focused_panel == FocusedPanel::Sidebar
                                 && state.sidebar_selected < state.sidebar_visible_len()
                             {
@@ -1979,10 +2068,10 @@ fn run_app_internal(
                             }
                         }
                         Some(Action::PageDown) => {
-                            state.scroll = (state.scroll + 20).min(max_scroll as u16);
+                            state.scroll_by(20, max_scroll, size.width);
                         }
                         Some(Action::PageUp) => {
-                            state.scroll = state.scroll.saturating_sub(20);
+                            state.scroll_by(-20, max_scroll, size.width);
                         }
                         Some(Action::NextHunk) => {
                             if !state.file_diffs.is_empty() {
@@ -1999,12 +2088,12 @@ fn run_app_internal(
                                 };
                                 if !hunks.is_empty() {
                                     state.focused_hunk = Some(next_hunk);
-                                    state.scroll = adjust_scroll_for_hunk(
+                                    state.scroll_to(scroll_to_hunk(
+                                        &state,
                                         hunks[next_hunk],
-                                        state.scroll,
                                         visible_height,
                                         max_scroll,
-                                    );
+                                    ));
                                 }
                             }
                         }
@@ -2023,12 +2112,12 @@ fn run_app_internal(
                                 };
                                 if !hunks.is_empty() {
                                     state.focused_hunk = Some(prev_hunk);
-                                    state.scroll = adjust_scroll_for_hunk(
+                                    state.scroll_to(scroll_to_hunk(
+                                        &state,
                                         hunks[prev_hunk],
-                                        state.scroll,
                                         visible_height,
                                         max_scroll,
-                                    );
+                                    ));
                                 }
                             }
                         }
@@ -2053,12 +2142,12 @@ fn run_app_internal(
                                         if !was_viewed && hunk_idx + 1 < hunks.len() {
                                             let next = hunk_idx + 1;
                                             state.focused_hunk = Some(next);
-                                            state.scroll = adjust_scroll_for_hunk(
+                                            state.scroll_to(scroll_to_hunk(
+                                                &state,
                                                 hunks[next],
-                                                state.scroll,
                                                 visible_height,
                                                 max_scroll,
-                                            );
+                                            ));
                                         }
                                     }
                                 }
@@ -2313,10 +2402,10 @@ fn run_app_internal(
                             }
                         }
                         Some(Action::ScrollToTop) => {
-                            state.scroll = 0;
+                            state.scroll_to(0);
                         }
                         Some(Action::ScrollToBottom) => {
-                            state.scroll = max_scroll as u16;
+                            state.scroll_to(max_scroll as u16);
                         }
                         Some(Action::Search) => {
                             // In-file incremental search (existing behavior).
@@ -2333,22 +2422,22 @@ fn run_app_internal(
                         }
                         Some(Action::NextMatch) => {
                             if let Some(line) = state.search_state.find_next() {
-                                state.scroll = adjust_scroll_to_line(
+                                state.scroll_to(adjust_scroll_to_line(
                                     line,
                                     state.scroll,
                                     visible_height,
                                     max_scroll,
-                                );
+                                ));
                             }
                         }
                         Some(Action::PrevMatch) => {
                             if let Some(line) = state.search_state.find_prev() {
-                                state.scroll = adjust_scroll_to_line(
+                                state.scroll_to(adjust_scroll_to_line(
                                     line,
                                     state.scroll,
                                     visible_height,
                                     max_scroll,
-                                );
+                                ));
                             }
                         }
                         Some(Action::Help) => {

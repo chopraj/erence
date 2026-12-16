@@ -5,6 +5,7 @@ mod compare;
 mod context;
 mod coordinates;
 mod diff_algo;
+mod folds;
 pub mod git;
 mod global_search;
 mod hide;

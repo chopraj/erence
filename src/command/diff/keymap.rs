@@ -47,6 +47,7 @@ pub enum Action {
     Search,
     GlobalSearch,
     ToggleWatch,
+    ToggleContext,
     Checkpoint,
     ToggleCheckpoint,
     ClearCheckpoint,
@@ -98,6 +99,7 @@ const ACTIONS: &[(Action, &str, &[&str])] = &[
     (Action::FilePicker, "file_picker", &["ctrl+p"]),
     (Action::Search, "search", &["/"]),
     (Action::GlobalSearch, "global_search", &["ctrl+f"]),
+    (Action::ToggleContext, "toggle_context", &[]),
     (Action::ToggleWatch, "toggle_watch", &["w"]),
     (Action::Checkpoint, "checkpoint", &["C"]),
     (Action::ToggleCheckpoint, "toggle_checkpoint", &["v"]),
@@ -413,6 +415,7 @@ impl Keymap {
         use Action::*;
         let mut bindings = self.bindings.clone();
         for (action, key) in [
+            (ToggleContext, 'c'),
             (FilePicker, 'f'),
             (PrevFile, 'a'),
             (NextFile, 's'),
@@ -430,7 +433,10 @@ impl Keymap {
                 bindings.insert(0, binding);
             }
         }
-        Self { bindings, overridden: self.overridden.clone() }
+        Self {
+            bindings,
+            overridden: self.overridden.clone(),
+        }
     }
 
     /// Adds `key` to the keys typed so far. Returns the actions bound to the
@@ -500,7 +506,7 @@ impl Keymap {
         if super::rex::enabled() {
             annotations.push(row(&[SendReviewToClient], "Download review to Rex client"));
         }
-        vec![
+        let mut sections = vec![
             KeyBindSection {
                 title: "Global",
                 bindings: vec![
@@ -571,7 +577,13 @@ impl Keymap {
                 title: "Selection & Annotations",
                 bindings: annotations,
             },
-        ]
+        ];
+        if self.primary_label(ToggleContext).is_some() {
+            sections[0]
+                .bindings
+                .push(row(&[ToggleContext], "Show changes / all lines (mobile)"));
+        }
+        sections
     }
 }
 
@@ -640,6 +652,13 @@ mod tests {
     fn defaults_bind_every_action() {
         let keymap = Keymap::defaults();
         for (action, name, _) in ACTIONS {
+            if *action == Action::ToggleContext {
+                assert_eq!(
+                    keymap.for_mobile().primary_label(*action).as_deref(),
+                    Some("c")
+                );
+                continue;
+            }
             assert!(keymap.primary_label(*action).is_some(), "{name} has no key");
         }
     }

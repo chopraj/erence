@@ -278,35 +278,46 @@ fn chars_to_spans(chars: &[(char, Style)]) -> Vec<Span<'static>> {
     spans
 }
 
-fn leading_indent_width_chars(chars: &[(char, Style)]) -> usize {
-    chars.iter().take_while(|(ch, _)| *ch == ' ').count()
+// The renderer and mobile scroll math must break at exactly the same columns.
+fn wrap_ranges(
+    len: usize,
+    width: usize,
+    space: impl Fn(usize) -> bool,
+) -> impl Iterator<Item = (usize, std::ops::Range<usize>)> {
+    let width = width.max(1);
+    let indent = (0..len).take_while(|&i| space(i)).count().min(width / 3);
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        if start >= len {
+            return None;
+        }
+        let pad = if start == 0 { 0 } else { indent };
+        let limit = (start + width - pad).min(len);
+        let stop = if limit == len {
+            len
+        } else {
+            (start + 1..=limit)
+                .rev()
+                .find(|&i| space(i))
+                .unwrap_or(limit)
+        };
+        let range = start..stop;
+        start = stop;
+        while start < len && space(start) {
+            start += 1;
+        }
+        Some((pad, range))
+    })
 }
 
-fn wrap_break_len(chars: &[(char, Style)], max_width: usize) -> (usize, usize) {
-    if chars.len() <= max_width {
-        return (chars.len(), chars.len());
+pub(crate) fn wrapped_height(text: &str, width: usize) -> usize {
+    if text.len() <= width {
+        return 1;
     }
-
-    let mut break_at = max_width;
-    for idx in 1..=max_width.min(chars.len().saturating_sub(1)) {
-        if chars[idx].0.is_whitespace() {
-            break_at = idx;
-        }
-    }
-
-    if break_at <= max_width
-        && chars
-            .get(break_at)
-            .is_some_and(|(ch, _)| ch.is_whitespace())
-    {
-        let mut next_start = break_at;
-        while next_start < chars.len() && chars[next_start].0.is_whitespace() {
-            next_start += 1;
-        }
-        (break_at, next_start)
-    } else {
-        (max_width, max_width)
-    }
+    let chars: Vec<_> = text.chars().collect();
+    wrap_ranges(chars.len(), width, |i| chars[i].is_whitespace())
+        .count()
+        .max(1)
 }
 
 fn wrapped_diff_lines(
@@ -353,41 +364,20 @@ fn wrapped_diff_lines(
         return vec![Line::from(pad_line_bg(prefix, target_width, bg))];
     }
 
-    let indent = leading_indent_width_chars(&chars).min(content_width.saturating_sub(1));
-    let indent_span =
-        (indent > 0).then(|| Span::styled(" ".repeat(indent), Style::default().bg(bg)));
-
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let mut first = true;
-    while start < chars.len() {
-        let available = if first {
-            content_width
-        } else {
-            content_width.saturating_sub(indent).max(1)
-        };
-        let remaining = &chars[start..];
-        let (take, next_start_delta) = wrap_break_len(remaining, available);
-        let mut line_spans = if first {
-            prefix.clone()
-        } else {
-            let mut spans = blank_prefix.clone();
-            if let Some(indent_span) = &indent_span {
-                spans.push(indent_span.clone());
+    wrap_ranges(chars.len(), content_width, |i| chars[i].0.is_whitespace())
+        .map(|(indent, range)| {
+            let mut spans = if range.start == 0 {
+                prefix.clone()
+            } else {
+                blank_prefix.clone()
+            };
+            if indent > 0 {
+                spans.push(Span::styled(" ".repeat(indent), Style::default().bg(bg)));
             }
-            spans
-        };
-        line_spans.extend(chars_to_spans(&remaining[..take]));
-        lines.push(Line::from(pad_line_bg(line_spans, target_width, bg)));
-
-        if next_start_delta == 0 {
-            break;
-        }
-        start += next_start_delta;
-        first = false;
-    }
-
-    lines
+            spans.extend(chars_to_spans(&chars[range]));
+            Line::from(pad_line_bg(spans, target_width, bg))
+        })
+        .collect()
 }
 
 fn push_wrapped_diff_line(
@@ -397,14 +387,13 @@ fn push_wrapped_diff_line(
     target_width: usize,
     bg: Color,
     wrap: bool,
-) {
-    lines.extend(wrapped_diff_lines(
-        prefix_spans,
-        content_spans,
-        target_width,
-        bg,
-        wrap,
-    ));
+    skip: usize,
+) -> usize {
+    let wrapped = wrapped_diff_lines(prefix_spans, content_spans, target_width, bg, wrap);
+    let skipped = skip.min(wrapped.len().saturating_sub(1));
+    let height = wrapped.len() - skipped;
+    lines.extend(wrapped.into_iter().skip(skipped));
+    height
 }
 
 fn blank_diff_line(width: usize, bg: Color) -> Line<'static> {
@@ -1290,6 +1279,9 @@ pub fn render_diff(
     stacked_index: usize,
     stacked_total: usize,
     side_by_side: &[DiffLine],
+    folds: &crate::command::diff::folds::Folds,
+    wrap_offset: usize,
+    context_key: Option<&str>,
     vcs_name: &str,
     annotations: &[Annotation],
     selection: &Selection,
@@ -1309,7 +1301,8 @@ pub fn render_diff(
 
     let mobile_position = settings.mobile.then(|| {
         let i = super::super::mobile::file_order(sidebar_items)
-            .position(|index| index == current_file).unwrap_or(0);
+            .position(|index| index == current_file)
+            .unwrap_or(0);
         (i, _file_diffs.len())
     });
     let footer_height = if settings.mobile {
@@ -1488,11 +1481,7 @@ pub fn render_diff(
         let base_content_height = visible_height.saturating_sub(context_count);
         let content_height = base_content_height.saturating_sub(annotation_height);
 
-        let visible_lines: Vec<&DiffLine> = side_by_side
-            .iter()
-            .skip(scroll_usize)
-            .take(content_height)
-            .collect();
+        let visible_lines = side_by_side.iter().skip(scroll_usize).take(content_height);
 
         let mut new_lines: Vec<Line> = Vec::new();
         let mut slot_overlays: Vec<(usize, &OverlaySlot)> = Vec::new();
@@ -1525,7 +1514,7 @@ pub fn render_diff(
 
         let row_target_width = (main_area.width as usize).saturating_sub(2) + h_scroll as usize;
 
-        for (i, diff_line) in visible_lines.iter().enumerate() {
+        for (i, diff_line) in visible_lines.enumerate() {
             let line_idx = scroll_usize + i;
             let new_selection_range =
                 get_selection_range_for_line(line_idx, DiffPanelFocus::New, selection);
@@ -1573,14 +1562,18 @@ pub fn render_diff(
                 );
                 let content_spans =
                     apply_selection_to_spans(content_spans, new_selection_range, line_bg);
-                push_wrapped_diff_line(
+                let height = push_wrapped_diff_line(
                     &mut new_lines,
                     spans,
                     content_spans,
                     row_target_width,
                     line_bg,
                     settings.wrap,
+                    if i == 0 { wrap_offset } else { 0 },
                 );
+                if height > 1 {
+                    overlay_gaps.push((i, height - 1));
+                }
             }
 
             // Check if this line is the end_line for any line-range slot
@@ -1669,11 +1662,7 @@ pub fn render_diff(
         let base_content_height = visible_height.saturating_sub(context_count);
         let content_height = base_content_height.saturating_sub(annotation_height);
 
-        let visible_lines: Vec<&DiffLine> = side_by_side
-            .iter()
-            .skip(scroll_usize)
-            .take(content_height)
-            .collect();
+        let visible_lines = side_by_side.iter().skip(scroll_usize).take(content_height);
 
         let mut old_lines: Vec<Line> = Vec::new();
         let mut slot_overlays: Vec<(usize, &OverlaySlot)> = Vec::new();
@@ -1706,7 +1695,7 @@ pub fn render_diff(
 
         let row_target_width = (main_area.width as usize).saturating_sub(2) + h_scroll as usize;
 
-        for (i, diff_line) in visible_lines.iter().enumerate() {
+        for (i, diff_line) in visible_lines.enumerate() {
             let line_idx = scroll_usize + i;
             let old_selection_range =
                 get_selection_range_for_line(line_idx, DiffPanelFocus::Old, selection);
@@ -1754,14 +1743,18 @@ pub fn render_diff(
                 );
                 let content_spans =
                     apply_selection_to_spans(content_spans, old_selection_range, line_bg);
-                push_wrapped_diff_line(
+                let height = push_wrapped_diff_line(
                     &mut old_lines,
                     spans,
                     content_spans,
                     row_target_width,
                     line_bg,
                     settings.wrap,
+                    if i == 0 { wrap_offset } else { 0 },
                 );
+                if height > 1 {
+                    overlay_gaps.push((i, height - 1));
+                }
             }
 
             // Check if this line is the end_line for any line-range slot
@@ -1857,11 +1850,7 @@ pub fn render_diff(
         let scroll_usize = scroll as usize;
 
         let content_height = visible_height.saturating_sub(context_count);
-        let visible_lines: Vec<&DiffLine> = side_by_side
-            .iter()
-            .skip(scroll_usize)
-            .take(content_height)
-            .collect();
+        let first_row = folds.index(scroll_usize);
 
         let mut old_lines: Vec<Line> = Vec::new();
         let mut new_lines: Vec<Line> = Vec::new();
@@ -1980,8 +1969,27 @@ pub fn render_diff(
             .unwrap_or(0)
             + h_scroll as usize;
 
-        for (i, diff_line) in visible_lines.iter().enumerate() {
-            let line_idx = scroll_usize + i;
+        for i in 0..content_height {
+            if rendered_row >= visible_height {
+                break;
+            }
+            let visible = first_row + i;
+            let line_idx = folds.source(visible);
+            let Some(diff_line) = side_by_side.get(line_idx) else {
+                break;
+            };
+            let hidden = folds.count(visible);
+            if hidden > 1 {
+                let label = format!("  ▸  {hidden} unchanged lines");
+                new_lines.push(Line::styled(
+                    label,
+                    Style::default()
+                        .fg(t.ui.border_focused)
+                        .bg(t.ui.footer_branch_bg),
+                ));
+                rendered_row += 1;
+                continue;
+            }
             let in_focused = is_in_focused_hunk(line_idx, diff_line.change_type);
             let hunk_viewed = is_line_in_viewed_hunk(line_idx, diff_line.change_type);
             let mut style = DiffLineStyle::for_change_type(diff_line.change_type, bg, t);
@@ -2118,7 +2126,15 @@ pub fn render_diff(
                 };
                 let color = line_bg.unwrap_or(bg);
                 let content = apply_selection_to_spans(content, selection_range, color);
-                push_wrapped_diff_line(lines, prefix, content, width, color, settings.wrap);
+                push_wrapped_diff_line(
+                    lines,
+                    prefix,
+                    content,
+                    width,
+                    color,
+                    settings.wrap,
+                    if i == 0 { wrap_offset } else { 0 },
+                );
             }
 
             let old_row_count = old_lines.len().saturating_sub(old_start_len);
@@ -2204,7 +2220,18 @@ pub fn render_diff(
                 .block(
                     Block::default()
                         .title(Line::styled(
-                            if unified { " [2] Unified " } else { " New " },
+                            if unified && settings.mobile && !search_state.has_query() {
+                                let key = context_key.map(|k| format!("{k} ")).unwrap_or_default();
+                                if folds.enabled() {
+                                    format!(" Changes  ·  {key}show all ")
+                                } else {
+                                    format!(" Full diff  ·  {key}changes ")
+                                }
+                            } else if unified {
+                                " [2] Unified ".to_owned()
+                            } else {
+                                " New ".to_owned()
+                            },
                             title_style,
                         ))
                         .borders(new_borders)

@@ -1,4 +1,5 @@
 mod diff_view;
+pub(super) use diff_view::wrapped_height;
 pub(super) mod footer;
 pub mod modal;
 mod sidebar;

@@ -76,7 +76,7 @@ commit references, PR modes, or `--stacked`. Both support `--file` and `--watch`
 
 Run `erence diff` in a terminal pane. With at least 100 columns available for the diff, erence shows old and new code side by side. In a narrower pane it shows a unified diff, with removed lines marked `-` and additions marked `+`. Resize or zoom the pane to switch layouts while keeping your place.
 
-- Below 64 terminal columns the file sidebar hides automatically. Press `Tab` to set its visibility yourself.
+- Below 64 columns the [phone layout](#phone-layout) opens files in a full-screen explorer. In wider panes, `Tab` toggles the sidebar.
 - Press `[` or `]` to see just the old or new version. Press `=` to return to the adaptive layout.
 - Added and deleted files use the full diff area at any width.
 
@@ -87,6 +87,22 @@ Progress is separate for each worktree, branch, comparison and file filter. A PR
 If a file changes, its viewed marks reset. Comments whose original lines changed are marked outdated in `I` and exported without a code snippet. Hiding files with `H` keeps their comments.
 
 Erence saves after a second of inactivity and on normal exit. It stores local JSON files under `$XDG_STATE_HOME/erence/reviews/v1/` (default `~/.local/state/erence/reviews/v1/`). They contain comment text, paths, positions and content hashes. No file bodies are saved. To clear all local reviews, close erence and remove that directory.
+
+### Phone layout
+
+The phone layout turns on below 64 columns, including when you resize a running Rex review. It wraps code, uses a smaller line-number gutter and keeps two lines of context next to each change. Run `erence diff --mobile` to keep it at any width or `erence diff --no-mobile` to keep the desktop controls. Widening a pane in automatic mode restores the desktop sidebar and wrapping preferences.
+
+| Tap | Keyboard | Action |
+| --- | --- | --- |
+| Filename or **Files** | `1` or `Tab` | Browse changed files and folders. |
+| Search field in Files | `f` or `Ctrl+P` from the diff | Search changed paths. Type part of a name and press Return. |
+| **Prev** or **Next** | `a` or `s` | Move between files. |
+| | `z` or `x` | Jump to the previous or next hunk. |
+| **Done** or **Undo** | `Space` | Toggle viewed status. Marking a file viewed advances to the next unviewed file if available. In PR mode this also updates GitHub. |
+| Collapsed lines | | Expand one section. |
+| Diff title | `c` | Switch between changes only and all lines. |
+
+In Files, tap a folder to fold it or a file to return to the diff. The bottom tabs filter by **All**, **Unreviewed** and **Viewed**. With the keyboard, use `j` / `k` or the arrows to browse, left / right to switch filters, `/` to search, Return to open and Esc to go back. Taps require a terminal client that sends mouse events. The single-letter shortcuts work without mouse input and respect [custom keybindings](#custom-keybindings).
 
 ### Reviewing in Rex
 

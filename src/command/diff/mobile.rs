@@ -39,14 +39,18 @@ fn shorten(s: &str, width: usize) -> String {
     if Line::raw(s).width() <= width {
         return s.to_owned();
     }
-    let mut tail = String::new();
-    for ch in s.chars().rev() {
-        if tail.chars().count() + 1 >= width {
+    let mut remaining = width.saturating_sub(1);
+    let mut start = s.len();
+    for (offset, c) in s.char_indices().rev() {
+        let mut utf8 = [0; 4];
+        let columns = Span::raw(&*c.encode_utf8(&mut utf8)).width();
+        if columns > remaining {
             break;
         }
-        tail.insert(0, ch);
+        remaining -= columns;
+        start = offset;
     }
-    format!("…{tail}")
+    format!("…{}", &s[start..])
 }
 
 pub fn footer_height(height: u16) -> u16 {
@@ -409,13 +413,15 @@ impl Explorer {
         frame.render_widget(Block::new().style(base), area);
         let count = state.file_diffs.len();
         let done = state.viewed_files.len();
-        button(
-            frame,
-            layout.header,
-            &format!("‹ Back    Changed files    {done}/{count} viewed"),
-            bar.bold(),
-        );
-        let query = if self.typing {
+        let title = if area.width < 39 {
+            format!("‹ Back   Files   {done}/{count}")
+        } else {
+            format!("‹ Back    Changed files    {done}/{count} viewed")
+        };
+        button(frame, layout.header, &title, bar.bold());
+        let query = if self.typing && self.query.is_empty() {
+            "  / _  Search files".to_string()
+        } else if self.typing {
             format!(
                 "  / {}_",
                 shorten(&self.query, area.width.saturating_sub(11) as usize)
